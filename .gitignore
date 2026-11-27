@@ -1,0 +1,20 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Tệp nhận qua LAN Chat
+/downloads/
+/downloads-*/
+.incoming-*.part
+
+# Tệp phụ khi biên dịch báo cáo LaTeX
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.fls
+*.fdb_latexmk

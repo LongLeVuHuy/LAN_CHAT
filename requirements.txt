@@ -1,0 +1,2 @@
+# Dùng cho giao diện dòng lệnh trong lanchat.py.
+prompt_toolkit>=3.0.43,<4

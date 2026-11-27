@@ -1,0 +1,1570 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LAN Chat</title>
+  <style>
+    :root {
+      --bg: #f0f2f5;
+      --surface: #ffffff;
+      --surface-2: #f5f7fa;
+      --surface-hover: #eef2f7;
+      --surface-active: #e7f0ff;
+      --border: #e4e7ec;
+      --text: #111827;
+      --text-muted: #667085;
+      --primary: #0084ff;
+      --primary-2: #0066e6;
+      --primary-soft: rgba(0, 132, 255, 0.12);
+      --bubble-in: #f1f3f6;
+      --bubble-in-text: #111827;
+      --bubble-out: linear-gradient(135deg, #0084ff, #0066e6);
+      --bubble-out-text: #ffffff;
+      --green: #16a34a;
+      --amber: #f59e0b;
+      --gray-dot: #9ca3af;
+      --red: #dc2626;
+      --shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+    }
+
+    html.dark {
+      --bg: #0b0e14;
+      --surface: #131821;
+      --surface-2: #1a212e;
+      --surface-hover: #212a3a;
+      --surface-active: #1a2e4c;
+      --border: #263042;
+      --text: #f3f4f6;
+      --text-muted: #9ca3af;
+      --primary: #2e89ff;
+      --primary-2: #1a73e8;
+      --primary-soft: rgba(46, 137, 255, 0.16);
+      --bubble-in: #222a38;
+      --bubble-in-text: #f3f4f6;
+      --bubble-out: linear-gradient(135deg, #2e89ff, #1a66e5);
+      --bubble-out-text: #ffffff;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.45;
+      overflow: hidden;
+    }
+
+    button, input {
+      font-family: inherit;
+      font-size: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      background: transparent;
+    }
+
+    .app {
+      display: flex;
+      height: 100vh;
+      width: 100vw;
+      background: var(--bg);
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: 330px;
+      min-width: 280px;
+      max-width: 360px;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+
+    .me-card {
+      padding: 14px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .avatar {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      color: #fff;
+      flex-shrink: 0;
+      position: relative;
+      font-size: 15px;
+      user-select: none;
+    }
+
+    .avatar.sm { width: 30px; height: 30px; font-size: 12px; }
+    .avatar.lg { width: 44px; height: 44px; font-size: 16px; }
+
+    .dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      border: 2px solid var(--surface);
+      position: absolute;
+      right: -1px;
+      bottom: -1px;
+    }
+    .dot.online { background: var(--green); }
+    .dot.away { background: var(--amber); }
+    .dot.offline { background: var(--gray-dot); }
+
+    .me-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .me-name {
+      font-weight: 700;
+      font-size: 15px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .me-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 8px;
+      margin-top: 3px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    #mePorts { white-space: nowrap; }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      font-weight: 600;
+      transition: background 0.15s;
+    }
+    .status-pill:hover { background: var(--surface-hover); }
+    .status-pill .mini-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+    }
+
+    .icon-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      transition: background 0.15s, color 0.15s;
+      flex-shrink: 0;
+    }
+    .icon-btn:hover { background: var(--surface-hover); color: var(--text); }
+    .icon-btn.active { background: var(--primary-soft); color: var(--primary); }
+
+    .search-box {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .search-input {
+      width: 100%;
+      padding: 8px 12px;
+      border-radius: 20px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      outline: none;
+      font-size: 13px;
+    }
+    .search-input:focus { border-color: var(--primary); background: var(--surface); }
+
+    .conv-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px 6px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+    }
+
+    .pill-btn {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--primary-soft);
+      color: var(--primary);
+      text-transform: none;
+      letter-spacing: 0;
+      transition: filter 0.15s;
+    }
+    .pill-btn:hover { filter: brightness(0.95); }
+
+    .conv-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 9px 10px;
+      border-radius: 12px;
+      text-align: left;
+      transition: background 0.12s;
+      margin-bottom: 2px;
+    }
+    .conv-item:hover { background: var(--surface-hover); }
+    .conv-item.active { background: var(--surface-active); }
+
+    .conv-body { flex: 1; min-width: 0; }
+    .conv-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .conv-title {
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .conv-time { font-size: 11px; color: var(--text-muted); flex-shrink: 0; }
+    .conv-sub {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .conv-preview {
+      font-size: 12px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .unread-badge {
+      min-width: 19px;
+      height: 19px;
+      padding: 0 6px;
+      border-radius: 999px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .empty-side {
+      padding: 10px 12px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    /* Main chat pane */
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-width: 0;
+      background: var(--surface);
+      position: relative;
+    }
+
+    .chat-header {
+      height: 64px;
+      padding: 0 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+
+    .chat-header-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .chat-title { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .chat-subtitle { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .chat-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+    .btn-soft {
+      padding: 7px 12px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+      transition: background 0.15s;
+    }
+    .btn-soft:hover { background: var(--surface-hover); }
+    .btn-danger { color: var(--red); }
+    .btn-primary {
+      padding: 8px 16px;
+      border-radius: 9px;
+      background: var(--primary);
+      color: #fff;
+      font-weight: 600;
+      transition: background 0.15s;
+    }
+    .btn-primary:hover { background: var(--primary-2); }
+    .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: var(--bg);
+    }
+
+    .welcome-empty {
+      margin: auto;
+      text-align: center;
+      max-width: 380px;
+      padding: 28px 24px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+    }
+    .welcome-empty h2 { margin: 8px 0 6px; font-size: 18px; }
+    .welcome-empty p { margin: 0; color: var(--text-muted); font-size: 13px; }
+
+    .msg-system {
+      align-self: center;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 12px;
+      margin: 4px 0;
+      max-width: 85%;
+      text-align: center;
+    }
+
+    .msg-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      max-width: 74%;
+    }
+    .msg-row.out { align-self: flex-end; flex-direction: row-reverse; }
+    .msg-row.in { align-self: flex-start; }
+
+    .msg-col { display: flex; flex-direction: column; min-width: 0; }
+    .msg-row.out .msg-col { align-items: flex-end; }
+    .msg-row.in .msg-col { align-items: flex-start; }
+
+    .msg-sender {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin: 0 0 3px 6px;
+    }
+
+    .bubble {
+      padding: 9px 13px;
+      border-radius: 18px;
+      word-break: break-word;
+      white-space: pre-wrap;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    }
+    .msg-row.in .bubble {
+      background: var(--bubble-in);
+      color: var(--bubble-in-text);
+      border-bottom-left-radius: 5px;
+    }
+    .msg-row.out .bubble {
+      background: var(--bubble-out);
+      color: var(--bubble-out-text);
+      border-bottom-right-radius: 5px;
+    }
+
+    .msg-time {
+      font-size: 10px;
+      color: var(--text-muted);
+      margin: 3px 6px 0;
+    }
+
+    .file-card {
+      min-width: 230px;
+      max-width: 310px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+    }
+    .file-top { display: flex; align-items: center; gap: 10px; }
+    .file-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .file-name { font-weight: 600; font-size: 13px; word-break: break-all; }
+    .file-meta { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+    .progress-bar {
+      height: 5px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+      margin-top: 8px;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--primary);
+      transition: width 0.15s;
+    }
+    .file-link {
+      display: inline-block;
+      margin-top: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--primary);
+      text-decoration: none;
+    }
+    .file-link:hover { text-decoration: underline; }
+
+    /* Composer */
+    .composer {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      position: relative;
+      flex-shrink: 0;
+    }
+    .composer-input {
+      flex: 1;
+      padding: 10px 14px;
+      border-radius: 22px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      outline: none;
+    }
+    .composer-input:focus { border-color: var(--primary); background: var(--surface); }
+    .composer-input:disabled { opacity: 0.6; }
+
+    .send-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: var(--primary);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s, transform 0.1s;
+      flex-shrink: 0;
+    }
+    .send-btn:hover { background: var(--primary-2); }
+    .send-btn:active { transform: scale(0.95); }
+    .send-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .emoji-popover {
+      position: absolute;
+      bottom: 64px;
+      left: 52px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 8px;
+      box-shadow: var(--shadow);
+      display: none;
+      grid-template-columns: repeat(6, 34px);
+      gap: 4px;
+      z-index: 30;
+    }
+    .emoji-popover.open { display: grid; }
+    .emoji-btn {
+      height: 34px;
+      border-radius: 8px;
+      font-size: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .emoji-btn:hover { background: var(--surface-hover); }
+
+    /* Drag drop overlay */
+    .drop-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 132, 255, 0.12);
+      border: 2px dashed var(--primary);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 40;
+      pointer-events: none;
+    }
+    .drop-overlay.open { display: flex; }
+    .drop-box {
+      padding: 18px 28px;
+      border-radius: 16px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+      font-weight: 700;
+      color: var(--primary);
+    }
+
+    /* Socket log drawer */
+    .log-drawer {
+      width: 310px;
+      border-left: 1px solid var(--border);
+      background: var(--surface);
+      display: none;
+      flex-direction: column;
+      height: 100%;
+    }
+    .log-drawer.open { display: flex; }
+    .log-head {
+      height: 64px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+    }
+    .log-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 12px;
+      font-family: Consolas, ui-monospace, monospace;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .log-line {
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      word-break: break-word;
+    }
+    .log-line.err { border-left: 3px solid var(--red); }
+    .log-time { color: var(--text-muted); margin-right: 6px; }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 60;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 430px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+      padding: 20px;
+      max-height: 88vh;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-title { font-size: 17px; font-weight: 700; margin: 0; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+    .field input {
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      outline: none;
+    }
+    .field input:focus { border-color: var(--primary); background: var(--surface); }
+    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+    .check-list {
+      max-height: 220px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .check-row:hover { background: var(--surface-hover); }
+    .member-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: var(--surface-2);
+    }
+
+    .toast-wrap {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 80;
+      pointer-events: none;
+    }
+    .toast {
+      pointer-events: auto;
+      min-width: 240px;
+      max-width: 340px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .toast.err { border-left: 4px solid var(--red); }
+    .toast.info { border-left: 4px solid var(--primary); }
+
+    @media (max-width: 820px) {
+      .sidebar { width: 250px; min-width: 210px; }
+      .log-drawer.open { position: fixed; right: 0; top: 0; z-index: 50; box-shadow: var(--shadow); }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="me-card">
+        <div id="meAvatar" class="avatar" style="background:#0084ff;">?
+          <span id="meDot" class="dot online"></span>
+        </div>
+        <div class="me-info">
+          <div id="meName" class="me-name">Chưa kết nối</div>
+          <div class="me-meta">
+            <button id="statusToggle" class="status-pill" title="Đổi trạng thái online / away">
+              <span id="statusDot" class="mini-dot" style="background:var(--green);"></span>
+              <span id="statusText">online</span>
+            </button>
+            <span id="mePorts"></span>
+          </div>
+        </div>
+        <button id="themeBtn" class="icon-btn" title="Đổi giao diện Sáng / Tối">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/>
+          </svg>
+        </button>
+        <button id="logBtn" class="icon-btn" title="Nhật ký Socket UDP/TCP">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="search-box">
+        <input id="searchInput" class="search-input" type="text" placeholder="Tìm người hoặc nhóm chat..." />
+      </div>
+
+      <div class="conv-scroll">
+        <div class="section-head">
+          <span>Mọi người <span id="peerCount">(0)</span></span>
+        </div>
+        <div id="peerList"></div>
+
+        <div class="section-head" style="margin-top:8px;">
+          <span>Nhóm chat</span>
+          <button id="newGroupBtn" class="pill-btn">+ Tạo nhóm</button>
+        </div>
+        <div id="groupList"></div>
+      </div>
+    </aside>
+
+    <main id="chatPane" class="main">
+      <div id="dropOverlay" class="drop-overlay">
+        <div class="drop-box">Thả file vào đây để gửi qua TCP</div>
+      </div>
+
+      <header class="chat-header">
+        <div class="chat-header-left">
+          <div id="activeAvatar" class="avatar" style="background:#64748b; display:none;"></div>
+          <div style="min-width:0;">
+            <div id="activeTitle" class="chat-title">LAN Chat</div>
+            <div id="activeSubtitle" class="chat-subtitle">Chọn một người hoặc tạo nhóm ở cột bên trái</div>
+          </div>
+        </div>
+        <div id="activeActions" class="chat-actions"></div>
+      </header>
+
+      <section id="messages" class="messages">
+        <div class="welcome-empty">
+          <h2>Chào mừng đến với LAN Chat</h2>
+          <p>Các máy cùng mạng LAN sẽ tự tìm thấy nhau qua UDP Broadcast, sau đó nhắn tin, chat nhóm và gửi file trực tiếp qua TCP.</p>
+        </div>
+      </section>
+
+      <footer class="composer">
+        <input id="fileInput" type="file" style="display:none;" />
+        <button id="attachBtn" class="icon-btn" title="Gửi file" disabled>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+          </svg>
+        </button>
+        <button id="emojiBtn" class="icon-btn" title="Biểu tượng cảm xúc" disabled>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>
+          </svg>
+        </button>
+        <div id="emojiPopover" class="emoji-popover"></div>
+        <input id="msgInput" class="composer-input" type="text" placeholder="Chọn cuộc trò chuyện để nhắn tin..." disabled />
+        <button id="sendBtn" class="send-btn" title="Gửi tin nhắn" disabled>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
+          </svg>
+        </button>
+      </footer>
+    </main>
+
+    <aside id="logDrawer" class="log-drawer">
+      <div class="log-head">
+        <span>Nhật ký Socket</span>
+        <button id="closeLogBtn" class="icon-btn" title="Đóng">✕</button>
+      </div>
+      <div id="logList" class="log-body"></div>
+    </aside>
+  </div>
+
+  <!-- Join / Start Modal -->
+  <div id="startModal" class="modal-backdrop">
+    <form id="startForm" class="modal">
+      <div class="modal-head">
+        <h3 class="modal-title">Tham gia LAN Chat</h3>
+      </div>
+      <div class="field">
+        <label>Tên hiển thị</label>
+        <input id="startName" type="text" placeholder="Ví dụ: Quân" maxlength="40" required />
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>Cổng TCP</label>
+          <input id="startPort" type="number" min="1" max="65535" value="5000" required />
+        </div>
+        <div class="field">
+          <label>Cổng UDP</label>
+          <input id="startUdpPort" type="number" min="1" max="65535" value="9999" required />
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>Broadcast IP</label>
+          <input id="startBcast" type="text" value="255.255.255.255" required />
+        </div>
+        <div class="field">
+          <label>Thư mục nhận file</label>
+          <input id="startDownloads" type="text" value="downloads" required />
+        </div>
+      </div>
+      <button type="submit" class="btn-primary">Bắt đầu kết nối</button>
+    </form>
+  </div>
+
+  <!-- Create Group Modal -->
+  <div id="createGroupModal" class="modal-backdrop">
+    <form id="createGroupForm" class="modal">
+      <div class="modal-head">
+        <h3 class="modal-title">Tạo nhóm chat mới</h3>
+        <button type="button" class="icon-btn" onclick="closeModal('createGroupModal')">✕</button>
+      </div>
+      <div class="field">
+        <label>Tên nhóm</label>
+        <input id="groupNameInput" type="text" placeholder="Ví dụ: Nhóm Đồ án Mạng" maxlength="40" required />
+      </div>
+      <div class="field">
+        <label>Chọn thành viên đang online</label>
+        <div id="groupMemberChoices" class="check-list"></div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" class="btn-soft" onclick="closeModal('createGroupModal')">Hủy</button>
+        <button type="submit" class="btn-primary">Tạo nhóm</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Group Members Modal -->
+  <div id="membersModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="membersModalTitle" class="modal-title">Thành viên nhóm</h3>
+        <button type="button" class="icon-btn" onclick="closeModal('membersModal')">✕</button>
+      </div>
+      <div id="membersList" class="check-list"></div>
+      <div class="field">
+        <label>Thêm thành viên đang online</label>
+        <div id="addMemberChoices" class="check-list" style="max-height:140px;"></div>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <button id="modalLeaveGroupBtn" type="button" class="btn-soft btn-danger">Rời nhóm này</button>
+        <button type="button" class="btn-soft" onclick="closeModal('membersModal')">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastWrap" class="toast-wrap"></div>
+
+  <script>
+    const PALETTE = ["#0084ff", "#7c3aed", "#059669", "#db2777", "#d97706", "#0891b2", "#4f46e5", "#dc2626"];
+    const EMOJIS = ["😀","😂","😍","🥳","👍","👏","🙏","🔥","❤️","🎉","😎","🤔","😅","😭","🤝","✅","📎","🚀"];
+
+    let appState = null;
+    let prevSnapshot = null;
+    let eventSource = null;
+    let searchQuery = "";
+
+    const $ = (id) => document.getElementById(id);
+
+    function colorFor(str) {
+      let h = 0;
+      for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+      return PALETTE[h % PALETTE.length];
+    }
+
+    function initials(name) {
+      const parts = (name || "?").trim().split(/\s+/);
+      if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+      return (name || "?").slice(0, 2).toUpperCase();
+    }
+
+    function fmtSize(bytes) {
+      if (bytes < 1024) return bytes + " B";
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+      return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+    }
+
+    function showToast(text, kind = "info", onClick = null) {
+      const el = document.createElement("div");
+      el.className = "toast " + kind;
+      el.textContent = text;
+      if (onClick) el.onclick = () => { onClick(); el.remove(); };
+      $("toastWrap").appendChild(el);
+      setTimeout(() => el.remove(), 4200);
+    }
+
+    function openModal(id) { $(id).classList.add("open"); }
+    function closeModal(id) { $(id).classList.remove("open"); }
+
+    async function api(path, body = null) {
+      const opts = body === null
+        ? { method: "GET" }
+        : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+      const res = await fetch(path, opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ("Lỗi HTTP " + res.status));
+      return data;
+    }
+
+    function applyTheme() {
+      const dark = localStorage.getItem("lanchat_dark") === "1";
+      document.documentElement.classList.toggle("dark", dark);
+    }
+
+    function detectUnreadNotifications(prev, next) {
+      if (!prev || !next) return;
+      const prevPeers = new Map(prev.peers.map(p => [p.id, p]));
+      for (const p of next.peers) {
+        const old = prevPeers.get(p.id);
+        if (p.unread > (old ? old.unread : 0)) {
+          showToast(`Tin mới từ ${p.name}: ${p.last_message || ""}`, "info", () => openPeer(p.id));
+        }
+      }
+      const prevGroups = new Map(prev.groups.map(g => [g.id, g]));
+      for (const g of next.groups) {
+        const old = prevGroups.get(g.id);
+        if (g.unread > (old ? old.unread : 0)) {
+          showToast(`[${g.name}]: ${g.last_message || "Tin nhắn mới"}`, "info", () => openGroup(g.id));
+        }
+      }
+    }
+
+    function renderSnapshot(payload) {
+      if (!payload) return;
+      if (!payload.started) {
+        const d = payload.defaults || {};
+        $("startName").value = d.name || "";
+        $("startPort").value = d.port || 5000;
+        $("startUdpPort").value = d.udp_port || 9999;
+        $("startBcast").value = d.broadcast || "255.255.255.255";
+        $("startDownloads").value = d.downloads || "downloads";
+        openModal("startModal");
+        return;
+      }
+      closeModal("startModal");
+      const next = payload.state;
+      detectUnreadNotifications(prevSnapshot, next);
+      prevSnapshot = next;
+      appState = next;
+      renderAll();
+    }
+
+    function renderAll() {
+      if (!appState) return;
+      const me = appState.me;
+      $("meName").textContent = me.name;
+      $("meAvatar").firstChild.textContent = initials(me.name);
+      $("meAvatar").style.background = colorFor(me.name);
+      $("meDot").className = "dot " + me.status;
+      $("statusDot").style.background = me.status === "online" ? "var(--green)" : "var(--amber)";
+      $("statusText").textContent = me.status;
+      $("mePorts").textContent = `TCP ${me.port} · UDP ${me.udp_port}`;
+
+      renderSidebar();
+      renderActiveChat();
+      renderLogs();
+    }
+
+    function renderSidebar() {
+      const q = searchQuery.trim().toLowerCase();
+      const onlineCount = appState.peers.filter(p => p.online).length;
+      $("peerCount").textContent = `(${onlineCount})`;
+
+      const peerList = $("peerList");
+      peerList.textContent = "";
+      const peers = appState.peers.filter(p => !q || p.name.toLowerCase().includes(q) || p.address.includes(q));
+      if (!peers.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-side";
+        empty.textContent = q ? "Không có peer phù hợp." : "Đang quét UDP trong mạng LAN...";
+        peerList.appendChild(empty);
+      } else {
+        for (const p of peers) {
+          const isActive = appState.active.kind === "peer" && appState.active.id === p.id;
+          const btn = document.createElement("button");
+          btn.className = "conv-item" + (isActive ? " active" : "");
+          btn.onclick = () => openPeer(p.id);
+
+          const av = document.createElement("div");
+          av.className = "avatar";
+          av.style.background = colorFor(p.name);
+          av.textContent = initials(p.name);
+          const dot = document.createElement("span");
+          dot.className = "dot " + (p.online ? p.status : "offline");
+          av.appendChild(dot);
+
+          const body = document.createElement("div");
+          body.className = "conv-body";
+          const top = document.createElement("div");
+          top.className = "conv-top";
+          const title = document.createElement("span");
+          title.className = "conv-title";
+          title.textContent = p.name;
+          const tm = document.createElement("span");
+          tm.className = "conv-time";
+          tm.textContent = p.last_time || (p.online ? `:${p.port}` : "offline");
+          top.append(title, tm);
+
+          const sub = document.createElement("div");
+          sub.className = "conv-sub";
+          const preview = document.createElement("span");
+          preview.className = "conv-preview";
+          preview.textContent = p.last_message || (p.online ? `${p.address}:${p.port} · ${p.status}` : "Đã offline");
+          sub.appendChild(preview);
+          if (p.unread > 0) {
+            const badge = document.createElement("span");
+            badge.className = "unread-badge";
+            badge.textContent = String(p.unread);
+            sub.appendChild(badge);
+          }
+          body.append(top, sub);
+          btn.append(av, body);
+          peerList.appendChild(btn);
+        }
+      }
+
+      const groupList = $("groupList");
+      groupList.textContent = "";
+      const groups = appState.groups.filter(g => !q || g.name.toLowerCase().includes(q));
+      if (!groups.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-side";
+        empty.textContent = q ? "Không có nhóm phù hợp." : "Chưa có nhóm. Nhấn \"+ Tạo nhóm\".";
+        groupList.appendChild(empty);
+      } else {
+        for (const g of groups) {
+          const isActive = appState.active.kind === "group" && appState.active.id === g.id;
+          const btn = document.createElement("button");
+          btn.className = "conv-item" + (isActive ? " active" : "");
+          btn.onclick = () => openGroup(g.id);
+
+          const av = document.createElement("div");
+          av.className = "avatar";
+          av.style.background = colorFor(g.id);
+          av.textContent = "#";
+
+          const body = document.createElement("div");
+          body.className = "conv-body";
+          const top = document.createElement("div");
+          top.className = "conv-top";
+          const title = document.createElement("span");
+          title.className = "conv-title";
+          title.textContent = g.name;
+          const tm = document.createElement("span");
+          tm.className = "conv-time";
+          tm.textContent = g.last_time || `${g.members.length} TV`;
+          top.append(title, tm);
+
+          const sub = document.createElement("div");
+          sub.className = "conv-sub";
+          const preview = document.createElement("span");
+          preview.className = "conv-preview";
+          preview.textContent = g.last_message || `${g.members.length} thành viên`;
+          sub.appendChild(preview);
+          if (g.unread > 0) {
+            const badge = document.createElement("span");
+            badge.className = "unread-badge";
+            badge.textContent = String(g.unread);
+            sub.appendChild(badge);
+          }
+          body.append(top, sub);
+          btn.append(av, body);
+          groupList.appendChild(btn);
+        }
+      }
+    }
+
+    function renderActiveChat() {
+      const active = appState.active;
+      const actions = $("activeActions");
+      actions.textContent = "";
+      const av = $("activeAvatar");
+      const msgBox = $("messages");
+
+      if (!active || !active.kind) {
+        av.style.display = "none";
+        $("activeTitle").textContent = "LAN Chat";
+        $("activeSubtitle").textContent = "Chọn một người hoặc tạo nhóm ở cột bên trái";
+        $("msgInput").disabled = true;
+        $("msgInput").placeholder = "Chọn cuộc trò chuyện để nhắn tin...";
+        $("attachBtn").disabled = true;
+        $("emojiBtn").disabled = true;
+        $("sendBtn").disabled = true;
+        msgBox.innerHTML = `<div class="welcome-empty"><h2>Chào mừng đến với LAN Chat</h2><p>Chọn một peer đang online hoặc tạo nhóm chat để bắt đầu nhắn tin và chia sẻ file qua LAN.</p></div>`;
+        return;
+      }
+
+      const key = `${active.kind}:${active.id}`;
+      const items = appState.history[key] || [];
+      let canSend = true;
+
+      if (active.kind === "peer") {
+        const peer = appState.peers.find(p => p.id === active.id);
+        const name = peer ? peer.name : active.id.slice(0, 8);
+        av.style.display = "inline-flex";
+        av.style.background = colorFor(name);
+        av.textContent = initials(name);
+        $("activeTitle").textContent = name;
+        $("activeSubtitle").textContent = peer && peer.online
+          ? `${peer.address}:${peer.port} · ${peer.status}`
+          : "Đã offline (chỉ xem lịch sử)";
+        canSend = Boolean(peer && peer.online);
+
+        const leaveBtn = document.createElement("button");
+        leaveBtn.className = "btn-soft";
+        leaveBtn.textContent = "Ngắt chat";
+        leaveBtn.onclick = async () => {
+          try { renderSnapshot((await api("/api/leave-chat", {})).state); }
+          catch (err) { showToast(err.message, "err"); }
+        };
+        actions.appendChild(leaveBtn);
+      } else {
+        const group = appState.groups.find(g => g.id === active.id);
+        av.style.display = "inline-flex";
+        av.style.background = colorFor(active.id);
+        av.textContent = "#";
+        $("activeTitle").textContent = group ? group.name : "Nhóm chat";
+        if (group) {
+          const onlineCnt = group.members.filter(m => m.online).length;
+          $("activeSubtitle").textContent = `${group.members.length} thành viên (${onlineCnt} online) · ` +
+            group.members.map(m => m.name).join(", ");
+        }
+
+        const memBtn = document.createElement("button");
+        memBtn.className = "btn-soft";
+        memBtn.textContent = "Thành viên";
+        memBtn.onclick = () => openMembersModal(active.id);
+        const leaveBtn = document.createElement("button");
+        leaveBtn.className = "btn-soft btn-danger";
+        leaveBtn.textContent = "Rời nhóm";
+        leaveBtn.onclick = () => leaveGroup(active.id);
+        actions.append(memBtn, leaveBtn);
+      }
+
+      $("msgInput").disabled = !canSend;
+      $("msgInput").placeholder = canSend
+        ? `Nhắn tin tới ${$("activeTitle").textContent}...`
+        : "Peer đã offline, không thể gửi tin mới";
+      $("attachBtn").disabled = !canSend;
+      $("emojiBtn").disabled = !canSend;
+      $("sendBtn").disabled = !canSend;
+
+      const wasAtBottom = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight < 60;
+      msgBox.textContent = "";
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "msg-system";
+        empty.textContent = "Chưa có tin nhắn nào. Hãy gửi lời chào!";
+        msgBox.appendChild(empty);
+      } else {
+        for (const item of items) {
+          if (item.kind === "system") {
+            const sys = document.createElement("div");
+            sys.className = "msg-system";
+            sys.textContent = `${item.text} · ${item.time}`;
+            msgBox.appendChild(sys);
+            continue;
+          }
+
+          const row = document.createElement("div");
+          row.className = "msg-row " + (item.outgoing ? "out" : "in");
+
+          if (!item.outgoing) {
+            const mini = document.createElement("div");
+            mini.className = "avatar sm";
+            mini.style.background = colorFor(item.sender_name || item.sender_id);
+            mini.textContent = initials(item.sender_name);
+            row.appendChild(mini);
+          }
+
+          const col = document.createElement("div");
+          col.className = "msg-col";
+
+          if (!item.outgoing && active.kind === "group") {
+            const sender = document.createElement("div");
+            sender.className = "msg-sender";
+            sender.textContent = item.sender_name;
+            col.appendChild(sender);
+          }
+
+          if (item.kind === "file") {
+            const card = document.createElement("div");
+            card.className = "file-card";
+            const tr = item.transfer_id ? appState.transfers[item.transfer_id] : null;
+            const pct = tr ? tr.percent : 100;
+            const statusText = tr
+              ? (tr.status === "done" ? "Hoàn tất" : tr.status === "error" ? `Lỗi: ${tr.error || ""}` : `${pct}%`)
+              : "Đã gửi";
+
+            const top = document.createElement("div");
+            top.className = "file-top";
+            const icon = document.createElement("div");
+            icon.className = "file-icon";
+            icon.textContent = "📄";
+            const metaWrap = document.createElement("div");
+            metaWrap.style.minWidth = "0";
+            const fname = document.createElement("div");
+            fname.className = "file-name";
+            fname.textContent = item.file_name || item.text;
+            const fmeta = document.createElement("div");
+            fmeta.className = "file-meta";
+            fmeta.textContent = `${fmtSize(item.file_size || 0)} · ${statusText}`;
+            metaWrap.append(fname, fmeta);
+            top.append(icon, metaWrap);
+            card.appendChild(top);
+
+            if (tr && tr.status !== "done" && tr.status !== "error") {
+              const bar = document.createElement("div");
+              bar.className = "progress-bar";
+              const fill = document.createElement("div");
+              fill.className = "progress-fill";
+              fill.style.width = `${pct}%`;
+              bar.appendChild(fill);
+              card.appendChild(bar);
+            }
+
+            if (!item.outgoing && item.saved_name) {
+              const link = document.createElement("a");
+              link.className = "file-link";
+              link.href = `/api/downloads/${encodeURIComponent(item.saved_name)}`;
+              link.textContent = `⬇ Tải xuống (${item.saved_name})`;
+              card.appendChild(link);
+            }
+            col.appendChild(card);
+          } else {
+            const bubble = document.createElement("div");
+            bubble.className = "bubble";
+            bubble.textContent = item.text;
+            col.appendChild(bubble);
+          }
+
+          const tm = document.createElement("div");
+          tm.className = "msg-time";
+          tm.textContent = item.time || "";
+          col.appendChild(tm);
+          row.appendChild(col);
+          msgBox.appendChild(row);
+        }
+      }
+      if (wasAtBottom || items.length <= 15) {
+        msgBox.scrollTop = msgBox.scrollHeight;
+      }
+    }
+
+    function renderLogs() {
+      const box = $("logList");
+      box.textContent = "";
+      for (const entry of appState.logs || []) {
+        const line = document.createElement("div");
+        line.className = "log-line" + (entry.text.startsWith("[!]") ? " err" : "");
+        const tm = document.createElement("span");
+        tm.className = "log-time";
+        tm.textContent = entry.time;
+        const txt = document.createElement("span");
+        txt.textContent = entry.text;
+        line.append(tm, txt);
+        box.appendChild(line);
+      }
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function openPeer(peerId) {
+      try {
+        const res = await api("/api/open-chat", { peer_id: peerId });
+        renderSnapshot(res.state);
+        $("msgInput").focus();
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+    }
+
+    async function openGroup(groupId) {
+      try {
+        const res = await api("/api/group/open", { group_id: groupId });
+        renderSnapshot(res.state);
+        $("msgInput").focus();
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+    }
+
+    async function leaveGroup(groupId) {
+      try {
+        const res = await api("/api/group/leave", { group_id: groupId });
+        closeModal("membersModal");
+        renderSnapshot(res.state);
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+    }
+
+    function openCreateGroupModal() {
+      if (!appState) return;
+      const box = $("groupMemberChoices");
+      box.textContent = "";
+      const online = appState.peers.filter(p => p.online);
+      if (!online.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-side";
+        empty.textContent = "Chưa có peer nào khác đang online.";
+        box.appendChild(empty);
+      } else {
+        for (const p of online) {
+          const row = document.createElement("label");
+          row.className = "check-row";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.value = p.id;
+          const label = document.createElement("span");
+          label.textContent = `${p.name} (${p.address}:${p.port})`;
+          row.append(cb, label);
+          box.appendChild(row);
+        }
+      }
+      $("groupNameInput").value = "";
+      openModal("createGroupModal");
+      $("groupNameInput").focus();
+    }
+
+    function openMembersModal(groupId) {
+      const group = appState.groups.find(g => g.id === groupId);
+      if (!group) return;
+      $("membersModalTitle").textContent = `Thành viên · ${group.name}`;
+      const list = $("membersList");
+      list.textContent = "";
+      const memberIds = new Set(group.members.map(m => m.id));
+      for (const m of group.members) {
+        const row = document.createElement("div");
+        row.className = "member-row";
+        const left = document.createElement("span");
+        left.textContent = m.id === appState.me.id ? `${m.name} (Bạn)` : m.name;
+        const right = document.createElement("span");
+        right.style.fontSize = "12px";
+        right.style.color = m.online ? "var(--green)" : "var(--text-muted)";
+        right.textContent = m.online ? "● online" : "○ offline";
+        row.append(left, right);
+        list.appendChild(row);
+      }
+
+      const addBox = $("addMemberChoices");
+      addBox.textContent = "";
+      const candidates = appState.peers.filter(p => p.online && !memberIds.has(p.id));
+      if (!candidates.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-side";
+        empty.textContent = "Không còn peer online nào ngoài nhóm.";
+        addBox.appendChild(empty);
+      } else {
+        for (const p of candidates) {
+          const row = document.createElement("div");
+          row.className = "member-row";
+          const name = document.createElement("span");
+          name.textContent = `${p.name} (${p.address}:${p.port})`;
+          const btn = document.createElement("button");
+          btn.className = "pill-btn";
+          btn.textContent = "+ Thêm";
+          btn.onclick = async () => {
+            try {
+              const res = await api("/api/group/add", { group_id: groupId, peer_id: p.id });
+              renderSnapshot(res.state);
+              openMembersModal(groupId);
+            } catch (err) {
+              showToast(err.message, "err");
+            }
+          };
+          row.append(name, btn);
+          addBox.appendChild(row);
+        }
+      }
+      $("modalLeaveGroupBtn").onclick = () => leaveGroup(groupId);
+      openModal("membersModal");
+    }
+
+    async function sendCurrentMessage() {
+      const input = $("msgInput");
+      const text = input.value;
+      if (!text.trim() || !appState || !appState.active.kind) return;
+      input.value = "";
+      try {
+        const res = await api("/api/send", {
+          kind: appState.active.kind,
+          target_id: appState.active.id,
+          text,
+        });
+        renderSnapshot(res.state);
+      } catch (err) {
+        input.value = text;
+        showToast(err.message, "err");
+      }
+    }
+
+    async function uploadFile(file) {
+      if (!file || !appState || !appState.active.kind) return;
+      const { kind, id } = appState.active;
+      const url = `/api/send-file?kind=${encodeURIComponent(kind)}&target_id=${encodeURIComponent(id)}`;
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "X-Filename": encodeURIComponent(file.name) },
+          body: file,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Không gửi được file.");
+        renderSnapshot(data.state);
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+    }
+
+    function connectEvents() {
+      if (eventSource) eventSource.close();
+      eventSource = new EventSource("/api/events");
+      eventSource.onmessage = (ev) => {
+        try { renderSnapshot(JSON.parse(ev.data)); } catch (_) {}
+      };
+    }
+
+    // Bind events
+    applyTheme();
+    $("themeBtn").onclick = () => {
+      const next = localStorage.getItem("lanchat_dark") === "1" ? "0" : "1";
+      localStorage.setItem("lanchat_dark", next);
+      applyTheme();
+    };
+    $("logBtn").onclick = () => {
+      $("logDrawer").classList.toggle("open");
+      $("logBtn").classList.toggle("active");
+    };
+    $("closeLogBtn").onclick = () => {
+      $("logDrawer").classList.remove("open");
+      $("logBtn").classList.remove("active");
+    };
+    $("searchInput").oninput = (e) => {
+      searchQuery = e.target.value;
+      if (appState) renderSidebar();
+    };
+    $("statusToggle").onclick = async () => {
+      if (!appState) return;
+      const next = appState.me.status === "online" ? "away" : "online";
+      try { renderSnapshot((await api("/api/status", { status: next })).state); }
+      catch (err) { showToast(err.message, "err"); }
+    };
+    $("newGroupBtn").onclick = openCreateGroupModal;
+    $("sendBtn").onclick = sendCurrentMessage;
+    $("msgInput").onkeydown = (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendCurrentMessage();
+      }
+    };
+    $("attachBtn").onclick = () => $("fileInput").click();
+    $("fileInput").onchange = (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (f) uploadFile(f);
+    };
+
+    for (const em of EMOJIS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "emoji-btn";
+      b.textContent = em;
+      b.onclick = () => {
+        $("msgInput").value += em;
+        $("emojiPopover").classList.remove("open");
+        $("msgInput").focus();
+      };
+      $("emojiPopover").appendChild(b);
+    }
+    $("emojiBtn").onclick = (e) => {
+      e.stopPropagation();
+      $("emojiPopover").classList.toggle("open");
+    };
+    document.addEventListener("click", (e) => {
+      if (!$("emojiPopover").contains(e.target) && e.target !== $("emojiBtn")) {
+        $("emojiPopover").classList.remove("open");
+      }
+    });
+
+    const pane = $("chatPane");
+    let dragCounter = 0;
+    pane.ondragenter = (e) => {
+      if (!appState || !appState.active.kind) return;
+      e.preventDefault();
+      dragCounter++;
+      $("dropOverlay").classList.add("open");
+    };
+    pane.ondragover = (e) => {
+      if (appState && appState.active.kind) e.preventDefault();
+    };
+    pane.ondragleave = () => {
+      dragCounter = Math.max(0, dragCounter - 1);
+      if (dragCounter === 0) $("dropOverlay").classList.remove("open");
+    };
+    pane.ondrop = (e) => {
+      e.preventDefault();
+      dragCounter = 0;
+      $("dropOverlay").classList.remove("open");
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) uploadFile(f);
+    };
+
+    $("startForm").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api("/api/start", {
+          name: $("startName").value.trim(),
+          port: Number($("startPort").value),
+          udp_port: Number($("startUdpPort").value),
+          broadcast: $("startBcast").value.trim(),
+          downloads: $("startDownloads").value.trim(),
+        });
+        renderSnapshot(res);
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+    };
+
+    $("createGroupForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const ids = Array.from($("groupMemberChoices").querySelectorAll("input:checked")).map(el => el.value);
+      try {
+        const res = await api("/api/group/create", {
+          name: $("groupNameInput").value.trim(),
+          member_ids: ids,
+        });
+        closeModal("createGroupModal");
+        renderSnapshot(res.state);
+        $("msgInput").focus();
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+    };
+
+    api("/api/state").then(renderSnapshot).catch(() => {});
+    connectEvents();
+  </script>
+</body>
+</html>
