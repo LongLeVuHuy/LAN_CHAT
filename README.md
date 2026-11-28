@@ -25,9 +25,11 @@
 | `giai_thich_he_thong.md` | Tài liệu giải thích chi tiết kiến trúc và luồng hoạt động |
 | `bao_cao.tex` / `bao_cao.pdf` | Mã nguồn LaTeX và bản PDF báo cáo đồ án |
 
-## Cài đặt trên Windows
+## Cài đặt (Windows & Linux)
 
-Yêu cầu **Python 3.11 trở lên**. Mở PowerShell tại thư mục dự án (hoặc clone từ GitHub):
+Yêu cầu **Python 3.11 trở lên**.
+
+**Trên Windows (PowerShell):**
 
 ~~~powershell
 git clone https://github.com/LongLeVuHuy/LAN_CHAT.git
@@ -36,9 +38,20 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ~~~
 
+**Trên Linux (bash):**
+
+~~~bash
+git clone https://github.com/LongLeVuHuy/LAN_CHAT.git
+cd LAN_CHAT
+python3 -m venv .venv
+./.venv/bin/python -m pip install -r requirements.txt
+~~~
+
+*(Nếu Ubuntu/Debian báo thiếu `venv`, cài trước bằng `sudo apt update && sudo apt install -y python3-venv`.)*
+
 Nếu đã clone từ trước, kéo bản cập nhật mới nhất bằng:
 
-~~~powershell
+~~~bash
 git pull origin main
 ~~~
 
@@ -49,27 +62,32 @@ git pull origin main
 Khởi chạy `gui.py` để mở trình duyệt và nhập thông tin trực tiếp trên modal, hoặc truyền tham số ngay trên dòng lệnh:
 
 ~~~powershell
-# Mở trình duyệt và nhập tên trên giao diện
+# Windows (PowerShell)
 .\.venv\Scripts\python.exe gui.py
-
-# Vào thẳng phiên chat với tên Quan
 .\.venv\Scripts\python.exe gui.py --name Quan
-
-# Hoặc khởi động từ lanchat.py
 .\.venv\Scripts\python.exe lanchat.py --name Quan --gui
+~~~
+
+~~~bash
+# Linux (bash) - riêng gui.py có thể chạy thẳng bằng python3 nếu không cần .venv
+./.venv/bin/python gui.py
+./.venv/bin/python gui.py --name Minh
+./.venv/bin/python lanchat.py --name Minh --gui
 ~~~
 
 **Kết hợp nhiều cửa sổ trên cùng máy và nhiều máy trong cùng mạng LAN/Hotspot** (không cần thêm `--bcast` vì mặc định là `auto`):
 
 ~~~powershell
-# Trên Máy 1 - Cửa sổ 1
+# Trên Máy 1 (Windows) - Cửa sổ 1
 .\.venv\Scripts\python.exe gui.py --name Long --port 5001 --downloads downloads-long
 
-# Trên Máy 1 - Cửa sổ 2 (cùng máy nên cần khác --port)
+# Trên Máy 1 (Windows) - Cửa sổ 2 (cùng máy nên cần khác --port)
 .\.venv\Scripts\python.exe gui.py --name Huy --port 5002 --downloads downloads-huy
+~~~
 
-# Trên Máy 2 (khác IP nên có thể dùng lại --port 5000 hoặc 5001)
-.\.venv\Scripts\python.exe gui.py --name Minh --port 5001 --downloads downloads-minh
+~~~bash
+# Trên Máy 2 (Linux) - khác IP nên có thể dùng lại --port 5000 hoặc 5001
+./.venv/bin/python gui.py --name Minh --port 5001 --downloads downloads-minh
 ~~~
 
 ### 2. Giao diện Console (CLI)
@@ -77,14 +95,16 @@ Khởi chạy `gui.py` để mở trình duyệt và nhập thông tin trực ti
 **Chạy trên 2 máy cùng mạng LAN/Hotspot:**
 
 ~~~powershell
-# Máy thứ nhất
+# Máy Windows
 .\.venv\Scripts\python.exe lanchat.py --name Quan
-
-# Máy thứ hai
-.\.venv\Scripts\python.exe lanchat.py --name Minh
 ~~~
 
-**Chạy nhiều cửa sổ trên cùng 1 máy** (mỗi cửa sổ dùng `--port` TCP khác nhau và chung `--udp-port`):
+~~~bash
+# Máy Linux
+./.venv/bin/python lanchat.py --name Minh
+~~~
+
+**Chạy nhiều cửa sổ trên cùng 1 máy** (mỗi cửa sổ dùng `--port` TCP khác nhau và chung `--udp-port`; trên Linux thay `.\.venv\Scripts\python.exe` bằng `./.venv/bin/python`):
 
 ~~~powershell
 # Terminal 1
@@ -133,6 +153,11 @@ File nhận được mặc định lưu vào thư mục `downloads/` (hoặc th�
 1. **Hai máy cùng Wi-Fi nhưng không thấy nhau (hoặc Wireshark không bắt được UDP từ máy kia):**
    - **Wi-Fi trường học / công cộng bật Client Isolation hoặc chặn Broadcast**: Thử `ping <IP_máy_kia>` trên PowerShell; nếu `Request timed out`, Access Point đang cô lập thiết bị. Hãy chuyển cả 2 máy sang dùng **Mobile Hotspot** từ điện thoại hoặc dùng router Wi-Fi riêng.
    - **Windows Firewall chặn kết nối đến**: Nếu mạng đang ở profile `Public`, Windows Firewall có thể chặn Inbound UDP `9999` và TCP `5000+` tới `python.exe`. Hãy chuyển kết nối Wi-Fi sang **Private** hoặc bấm **Allow** / mở Inbound rule cho `python.exe` trên cả 2 máy.
+   - **Linux Firewall (`ufw`) chặn kết nối đến**: Nếu bật `ufw`, mở cổng UDP `9999` và dải TCP đang dùng:
+     ```bash
+     sudo ufw allow 9999/udp
+     sudo ufw allow 5000:5010/tcp
+     ```
 2. **Dùng nhầm `--bcast 127.255.255.255` khi muốn kết nối máy khác:**
    - `127.255.255.255` là địa chỉ **loopback**, gói tin chỉ đi vòng trong nội bộ 1 máy và không ra card Wi-Fi/Ethernet. Hãy bỏ cờ `--bcast` để dùng mặc định `auto` (vừa thấy các cửa sổ trên cùng máy, vừa thấy các máy khác trong mạng). Chỉ dùng `--bcast 127.255.255.255` khi muốn test kín hoàn toàn trên 1 máy.
 3. **Lỗi mở cổng hoặc không nhận được tin trên cùng máy:**
@@ -143,8 +168,15 @@ File nhận được mặc định lưu vào thư mục `downloads/` (hoặc th�
 Chạy toàn bộ bộ kiểm thử tự động và kiểm tra mã băm file sau khi truyền:
 
 ~~~powershell
+# Windows (PowerShell)
 .\.venv\Scripts\python.exe -m unittest -v
 Get-FileHash -Algorithm SHA256 -LiteralPath '.\duong-dan-file'
+~~~
+
+~~~bash
+# Linux (bash)
+./.venv/bin/python -m unittest -v
+sha256sum ./duong-dan-file
 ~~~
 
 - **Kiểm tra console không bị ghi đè dòng đang nhập**: Gõ dở một dòng ở máy Minh rồi gửi tin hoặc gửi file từ máy Quan; dòng đang gõ của Minh phải giữ nguyên để nhập tiếp.
