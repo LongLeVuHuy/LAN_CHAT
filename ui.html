@@ -823,7 +823,8 @@
       <div class="field-row">
         <div class="field">
           <label>Broadcast IP</label>
-          <input id="startBcast" type="text" value="255.255.255.255" required />
+          <input id="startBcast" type="text" value="auto" placeholder="auto" required />
+          <small id="startBcastHint" style="display:block;margin-top:4px;font-size:12px;color:var(--text-muted);"></small>
         </div>
         <div class="field">
           <label>Thư mục nhận file</label>
@@ -958,7 +959,13 @@
         $("startName").value = d.name || "";
         $("startPort").value = d.port || 5000;
         $("startUdpPort").value = d.udp_port || 9999;
-        $("startBcast").value = d.broadcast || "255.255.255.255";
+        $("startBcast").value = d.broadcast || "auto";
+        const hint = $("startBcastHint");
+        if (hint) {
+          hint.textContent = d.detected_broadcast
+            ? `Để "auto" để tự dò (hiện tại: ${d.detected_broadcast})`
+            : `Để "auto" để tự dò theo mạng đang dùng`;
+        }
         $("startDownloads").value = d.downloads || "downloads";
         openModal("startModal");
         return;

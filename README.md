@@ -26,17 +26,17 @@ Chạy `gui.py` để mở trình duyệt và nhập tên hiển thị, hoặc t
 .\.venv\Scripts\python.exe lanchat.py --name Quan --gui
 ~~~
 
-Thử nhiều người dùng trên cùng một máy với giao diện:
+Thử nhiều người dùng trên cùng một máy, hoặc kết hợp vừa nhiều cửa sổ trên cùng một máy vừa nhiều máy khác nhau trong cùng mạng LAN/Hotspot (mặc định `--bcast auto` tự dò địa chỉ broadcast của mạng đang dùng; nếu chưa nối mạng sẽ tự chuyển về `127.255.255.255`):
 
 ~~~powershell
-.\.venv\Scripts\python.exe gui.py --name Quan --port 5001 --bcast 127.255.255.255 --downloads downloads-quan
-.\.venv\Scripts\python.exe gui.py --name Minh --port 5002 --bcast 127.255.255.255 --downloads downloads-minh
-.\.venv\Scripts\python.exe gui.py --name Huy  --port 5003 --bcast 127.255.255.255 --downloads downloads-huy
+.\.venv\Scripts\python.exe gui.py --name Quan --port 5001 --downloads downloads-quan
+.\.venv\Scripts\python.exe gui.py --name Minh --port 5002 --downloads downloads-minh
+.\.venv\Scripts\python.exe gui.py --name Huy  --port 5003 --downloads downloads-huy
 ~~~
 
 ## Chạy bằng Console (CLI) trên hai máy cùng LAN
 
-Sao chép thư mục dự án sang hai máy, cài đặt trên cả hai rồi chạy mỗi lệnh trên máy tương ứng. Mặc định cả hai dùng UDP 9999 và TCP 5000.
+Sao chép thư mục dự án sang hai máy, cài đặt trên cả hai rồi chạy mỗi lệnh trên máy tương ứng. Mặc định cả hai dùng UDP 9999, TCP 5000 và `--bcast auto` để tự dò đúng broadcast của subnet (ví dụ `172.20.10.15` cho Hotspot iPhone `/28` hoặc `192.168.1.255` cho Wi-Fi `/24`).
 
 ~~~powershell
 # Máy thứ nhất
@@ -45,19 +45,19 @@ Sao chép thư mục dự án sang hai máy, cài đặt trên cả hai rồi ch
 .\.venv\Scripts\python.exe lanchat.py --name Minh
 ~~~
 
-Nếu UDP mặc định đi qua adapter khác, hãy dùng --bcast với địa chỉ broadcast của subnet đang dùng. Ví dụ, với LAN 192.168.1.0/24, thêm --bcast 192.168.1.255 trên cả hai máy. Nếu firewall chặn lưu lượng đến, cho phép Python trên mạng Private hoặc cấu hình cho phép UDP 9999 và TCP cổng đã chọn. Wi-Fi khách có thể cô lập các máy.
+Nếu muốn chỉ định thủ công (hoặc chỉ test nội bộ trên 1 máy mà không phát ra mạng ngoài), dùng `--bcast <IP>`: ví dụ `--bcast 192.168.1.255` cho LAN `192.168.1.0/24` hoặc `--bcast 127.255.255.255` cho loopback. Nếu firewall chặn lưu lượng đến, cho phép Python trên mạng Private hoặc cấu hình cho phép UDP 9999 và TCP cổng đã chọn. Wi-Fi công cộng/trường học có thể bật Client Isolation cô lập các máy — khi đó hãy dùng Mobile Hotspot hoặc router riêng.
 
 ## Thử trên một máy
 
-Mở hai terminal cùng thư mục. Mỗi phiên cần cổng TCP riêng và chung cổng UDP.
+Mở hai terminal cùng thư mục. Mỗi phiên cần cổng TCP riêng và chung cổng UDP. Khi cùng chạy trên một mạng LAN/Hotspot, các cửa sổ trên cùng máy và các máy khác trong mạng sẽ tự thấy nhau mà không cần thêm `--bcast`:
 
 ~~~powershell
 # Terminal 1
-.\.venv\Scripts\python.exe lanchat.py --name Quan --port 5001 --bcast 127.255.255.255 --downloads downloads-quan
+.\.venv\Scripts\python.exe lanchat.py --name Quan --port 5001 --downloads downloads-quan
 # Terminal 2
-.\.venv\Scripts\python.exe lanchat.py --name Minh --port 5002 --bcast 127.255.255.255 --downloads downloads-minh
+.\.venv\Scripts\python.exe lanchat.py --name Minh --port 5002 --downloads downloads-minh
 # Terminal 3 nếu muốn thử tin chưa đọc
-.\.venv\Scripts\python.exe lanchat.py --name Huy --port 5003 --bcast 127.255.255.255 --downloads downloads-huy
+.\.venv\Scripts\python.exe lanchat.py --name Huy --port 5003 --downloads downloads-huy
 ~~~
 
 | Lệnh | Tác dụng |

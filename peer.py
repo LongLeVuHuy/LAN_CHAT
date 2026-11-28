@@ -1,8 +1,14 @@
 """Peer discovery, chat sessions, group chat, and file transfers over IPv4 sockets."""
 
+import ctypes
+import ipaddress
 import ntpath
 import os
+import re
 import socket
+import struct
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -19,6 +25,153 @@ CONNECT_TIMEOUT = 4
 FILE_TIMEOUT = 15
 MAX_HISTORY = 500
 MAX_GROUP_MEMBERS = 100
+AUTO_BROADCAST = "auto"
+_WIN_INVALID_IP_TYPES = 0x0008 | 0x0040 | 0x0080  # disconnected, deleted, transient
+
+
+def _is_usable_lan_ip(addr):
+    return not (addr.is_loopback or addr.is_link_local or addr.is_unspecified)
+
+
+def _primary_local_ipv4():
+    """Best-effort local IPv4 address used for default outbound routing."""
+    for target in (("8.8.8.8", 80), ("10.255.255.255", 1)):
+        sock = None
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.connect(target)
+            ip = sock.getsockname()[0]
+            addr = ipaddress.IPv4Address(ip)
+            if _is_usable_lan_ip(addr):
+                return str(addr)
+        except (OSError, ValueError):
+            pass
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+    return None
+
+
+def _windows_ipv4_interfaces():
+    """Read active IPv4 (address, netmask) pairs via Windows IP Helper API."""
+    if sys.platform != "win32":
+        return []
+    try:
+        iphlpapi = ctypes.windll.iphlpapi
+        size = ctypes.c_ulong(0)
+        iphlpapi.GetIpAddrTable(None, ctypes.byref(size), False)
+        if size.value < 4:
+            return []
+        buf = ctypes.create_string_buffer(size.value)
+        if iphlpapi.GetIpAddrTable(buf, ctypes.byref(size), False) != 0:
+            return []
+        raw = buf.raw
+        count = struct.unpack_from("<I", raw, 0)[0]
+        interfaces = []
+        for idx in range(count):
+            base = 4 + idx * 24
+            if base + 24 > len(raw):
+                break
+            wtype = struct.unpack_from("<H", raw, base + 22)[0]
+            if wtype & _WIN_INVALID_IP_TYPES:
+                continue
+            addr = ipaddress.IPv4Address(raw[base:base + 4])
+            mask = ipaddress.IPv4Address(raw[base + 8:base + 12])
+            interfaces.append((addr, mask))
+        return interfaces
+    except (OSError, AttributeError, ValueError, struct.error):
+        return []
+
+
+def _posix_ipv4_interfaces():
+    """Best-effort IPv4 (address, netmask) lookup for Linux and macOS."""
+    interfaces = []
+    try:
+        proc = subprocess.run(
+            ["ip", "-o", "-4", "addr", "show", "up"],
+            capture_output=True, text=True, timeout=2, check=False,
+        )
+        if proc.returncode == 0:
+            for match in re.finditer(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/(\d+)", proc.stdout):
+                iface = ipaddress.IPv4Interface(f"{match.group(1)}/{match.group(2)}")
+                interfaces.append((iface.ip, iface.netmask))
+            if interfaces:
+                return interfaces
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+
+    try:
+        proc = subprocess.run(
+            ["ifconfig"],
+            capture_output=True, text=True, timeout=2, check=False,
+        )
+        if proc.returncode == 0:
+            for match in re.finditer(
+                r"\binet\s+(\d+\.\d+\.\d+\.\d+)\s+netmask\s+(0x[0-9a-fA-F]+|\d+\.\d+\.\d+\.\d+)",
+                proc.stdout,
+            ):
+                raw_mask = match.group(2)
+                mask = (ipaddress.IPv4Address(int(raw_mask, 16))
+                        if raw_mask.startswith(("0x", "0X"))
+                        else ipaddress.IPv4Address(raw_mask))
+                interfaces.append((ipaddress.IPv4Address(match.group(1)), mask))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return interfaces
+
+
+def select_broadcast_address(interfaces, primary_ip=None):
+    """Pick the best subnet broadcast address for LAN discovery."""
+    valid = []
+    for addr, mask in interfaces:
+        if not _is_usable_lan_ip(addr):
+            continue
+        try:
+            iface = ipaddress.IPv4Interface(f"{addr}/{mask}")
+        except ValueError:
+            continue
+        if not 0 < iface.network.prefixlen < 31:
+            continue
+        valid.append((addr, str(iface.network.broadcast_address)))
+
+    if primary_ip:
+        for addr, bcast in valid:
+            if str(addr) == primary_ip:
+                return bcast
+
+    for addr, bcast in valid:
+        if addr.is_private:
+            return bcast
+
+    if valid:
+        return valid[0][1]
+
+    if primary_ip:
+        try:
+            if _is_usable_lan_ip(ipaddress.IPv4Address(primary_ip)):
+                return "255.255.255.255"
+        except ValueError:
+            pass
+    return "127.255.255.255"
+
+
+def detect_broadcast_address():
+    """Detect the active subnet's IPv4 broadcast address (or loopback when offline)."""
+    interfaces = _windows_ipv4_interfaces() if sys.platform == "win32" else _posix_ipv4_interfaces()
+    return select_broadcast_address(interfaces, _primary_local_ipv4())
+
+
+def parse_broadcast_arg(value):
+    """Validate 'auto' or an explicit IPv4 broadcast address."""
+    if value is None:
+        return AUTO_BROADCAST
+    text = str(value).strip()
+    if not text or text.lower() == AUTO_BROADCAST:
+        return AUTO_BROADCAST
+    return str(ipaddress.IPv4Address(text))
 
 
 @dataclass(frozen=True)
@@ -40,12 +193,14 @@ class Group:
 
 
 class LanChat:
-    def __init__(self, name, port, udp_port, broadcast, downloads, notify, on_event=None):
+    def __init__(self, name, port, udp_port, broadcast=AUTO_BROADCAST, downloads="downloads", notify=print, on_event=None):
         self.identity = uuid.uuid4().hex
         self.name = protocol.peer_name(name)
         self.port = port
         self.udp_port = udp_port
-        self.broadcast = broadcast
+        normalized_broadcast = parse_broadcast_arg(broadcast)
+        self._auto_broadcast = normalized_broadcast == AUTO_BROADCAST
+        self.broadcast = detect_broadcast_address() if self._auto_broadcast else normalized_broadcast
         self.downloads = Path(downloads)
         self.notify = notify
         self.on_event = on_event
@@ -102,7 +257,8 @@ class LanChat:
         self._start_worker(self._accept, listener)
         self._start_worker(self._receive_presence, discovery)
         self._start_worker(self._broadcast_presence, discovery)
-        self._say(f"[*] {self.name} | TCP {self.port} | UDP {self.udp_port} → {self.broadcast}")
+        mode = " (auto)" if self._auto_broadcast else ""
+        self._say(f"[*] {self.name} | TCP {self.port} | UDP {self.udp_port} → {self.broadcast}{mode}")
         self._emit("ready")
 
     def _emit(self, kind, payload=None):
@@ -196,11 +352,22 @@ class LanChat:
             self._presence_changed.clear()
             if self._stop.is_set():
                 break
+            if self._auto_broadcast:
+                detected = detect_broadcast_address()
+                updated = False
+                with self._lock:
+                    if detected != self.broadcast:
+                        self.broadcast = detected
+                        updated = True
+                if updated:
+                    self._say(f"[*] Đã cập nhật địa chỉ broadcast: {detected}")
+                    self._emit("status", {"broadcast": detected})
             with self._lock:
                 status = self._status
+                target = self.broadcast
             packet = protocol.encode_presence(self.identity, self.name, self.port, status)
             try:
-                sock.sendto(packet, (self.broadcast, self.udp_port))
+                sock.sendto(packet, (target, self.udp_port))
                 previous_error = None
             except OSError as exc:
                 if not self._stop.is_set() and str(exc) != previous_error:

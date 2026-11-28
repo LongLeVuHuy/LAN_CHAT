@@ -1,5 +1,6 @@
 """Regression checks for TCP framing and multi-peer LAN Chat behavior."""
 
+import ipaddress
 import json
 import socket
 import tempfile
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import gui
 import lanchat
+import peer
 import protocol
 from peer import LanChat
 
@@ -71,6 +73,35 @@ class ProtocolTests(unittest.TestCase):
         for bad in ("", "  abc", "a" * 41, "line\nbreak"):
             with self.subTest(bad=bad), self.assertRaises(protocol.ProtocolError):
                 protocol.group_name(bad)
+
+    def test_broadcast_selection_and_parsing(self):
+        hotspot = [(ipaddress.IPv4Address("172.20.10.3"), ipaddress.IPv4Address("255.255.255.240"))]
+        self.assertEqual(peer.select_broadcast_address(hotspot, "172.20.10.3"), "172.20.10.15")
+
+        multi_nic = [
+            (ipaddress.IPv4Address("127.0.0.1"), ipaddress.IPv4Address("255.0.0.0")),
+            (ipaddress.IPv4Address("169.254.10.2"), ipaddress.IPv4Address("255.255.0.0")),
+            (ipaddress.IPv4Address("172.29.112.1"), ipaddress.IPv4Address("255.255.240.0")),
+            (ipaddress.IPv4Address("192.168.1.10"), ipaddress.IPv4Address("255.255.255.0")),
+        ]
+        self.assertEqual(peer.select_broadcast_address(multi_nic, "192.168.1.10"), "192.168.1.255")
+
+        campus = [(ipaddress.IPv4Address("10.232.10.172"), ipaddress.IPv4Address("255.255.0.0"))]
+        self.assertEqual(peer.select_broadcast_address(campus), "10.232.255.255")
+
+        vpn_and_apipa = [
+            (ipaddress.IPv4Address("169.254.1.5"), ipaddress.IPv4Address("255.255.0.0")),
+            (ipaddress.IPv4Address("10.8.0.2"), ipaddress.IPv4Address("255.255.255.255")),
+        ]
+        self.assertEqual(peer.select_broadcast_address(vpn_and_apipa), "127.255.255.255")
+        self.assertEqual(peer.select_broadcast_address([], "192.168.1.50"), "255.255.255.255")
+
+        self.assertEqual(peer.parse_broadcast_arg("auto"), peer.AUTO_BROADCAST)
+        self.assertEqual(peer.parse_broadcast_arg(" AUTO "), peer.AUTO_BROADCAST)
+        self.assertEqual(peer.parse_broadcast_arg(""), peer.AUTO_BROADCAST)
+        self.assertEqual(peer.parse_broadcast_arg("192.168.1.255"), "192.168.1.255")
+        with self.assertRaises(ValueError):
+            peer.parse_broadcast_arg("not-an-ip")
 
 
 class IntegrationTests(unittest.TestCase):
@@ -258,6 +289,22 @@ class IntegrationTests(unittest.TestCase):
         texts = [m["text"] for m in state["history"][f"peer:{an2.identity}"]]
         self.assertEqual(texts, ["xin chao", "hello Huy"])
 
+    def test_auto_broadcast_discovery_and_chat(self):
+        an_log = self.logs["AnAuto"] = []
+        binh_log = self.logs["BinhAuto"] = []
+        an = LanChat("An", 0, self.udp_port, peer.AUTO_BROADCAST, self.root / "AnAuto", an_log.append)
+        binh = LanChat("Bình", 0, self.udp_port, peer.AUTO_BROADCAST, self.root / "BinhAuto", binh_log.append)
+        self.addCleanup(an.close)
+        self.addCleanup(binh.close)
+        an.start()
+        binh.start()
+
+        self.wait_for(lambda: any("Bình đã xuất hiện" in line for line in an_log)
+                      and any("An đã xuất hiện" in line for line in binh_log))
+        an.open_chat("Bình")
+        an.send_message("Tự động dò broadcast thành công!")
+        self.wait_for(lambda: any("Tin mới từ An" in line for line in binh_log))
+
 
 class GuiTests(unittest.TestCase):
     def test_gui_server_endpoints(self):
@@ -301,6 +348,67 @@ class GuiTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(url + "/api/downloads/..%2Fpeer.py")
         self.assertIn(ctx.exception.code, (400, 404))
+
+    def test_gui_start_auto_and_invalid_broadcast(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp_res:
+            tcp_res.bind(("", 0))
+            tcp_port = tcp_res.getsockname()[1]
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reservation:
+            reservation.bind(("", 0))
+            udp_port = reservation.getsockname()[1]
+
+        bridge = gui.GuiBridge({
+            "name": "",
+            "port": tcp_port,
+            "udp_port": udp_port,
+            "broadcast": peer.AUTO_BROADCAST,
+            "downloads": temp.name,
+        })
+        server = gui.GuiServer(bridge, ui_port=0)
+        url = server.start()
+        self.addCleanup(server.close)
+
+        with urllib.request.urlopen(url + "/api/state") as resp:
+            snapshot = json.loads(resp.read().decode("utf-8"))
+            self.assertFalse(snapshot["started"])
+            self.assertEqual(snapshot["defaults"]["broadcast"], peer.AUTO_BROADCAST)
+            self.assertTrue(snapshot["defaults"]["detected_broadcast"])
+
+        bad_req = urllib.request.Request(
+            url + "/api/start",
+            data=json.dumps({
+                "name": "Quan",
+                "port": tcp_port,
+                "udp_port": udp_port,
+                "broadcast": "invalid-ip",
+                "downloads": temp.name,
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(bad_req)
+        self.assertEqual(ctx.exception.code, 400)
+
+        ok_req = urllib.request.Request(
+            url + "/api/start",
+            data=json.dumps({
+                "name": "Quan",
+                "port": tcp_port,
+                "udp_port": udp_port,
+                "broadcast": "auto",
+                "downloads": temp.name,
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(ok_req) as resp:
+            started = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(started["started"])
+            self.assertEqual(started["defaults"]["broadcast"], peer.AUTO_BROADCAST)
+            self.assertEqual(started["state"]["me"]["broadcast"], peer.detect_broadcast_address())
 
 
 if __name__ == "__main__":

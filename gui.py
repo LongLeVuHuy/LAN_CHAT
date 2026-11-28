@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import protocol
-from peer import LanChat
+from peer import AUTO_BROADCAST, LanChat, detect_broadcast_address, parse_broadcast_arg
 
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 UI_HTML_PATH = Path(__file__).with_name("ui.html")
@@ -61,14 +61,14 @@ class GuiBridge:
             return self._app
 
     def start_app(self, *, name, port, udp_port, broadcast, downloads):
-        ipaddress.IPv4Address(broadcast)
+        normalized_broadcast = parse_broadcast_arg(broadcast)
         if not 1 <= int(port) <= 65535 or not 1 <= int(udp_port) <= 65535:
             raise ValueError("Cổng phải nằm trong khoảng 1–65535.")
         app = LanChat(
             name=name,
             port=int(port),
             udp_port=int(udp_port),
-            broadcast=str(broadcast),
+            broadcast=normalized_broadcast,
             downloads=downloads or "downloads",
             notify=lambda line: print(line, flush=True),
             on_event=self._on_app_event,
@@ -84,7 +84,7 @@ class GuiBridge:
                 "name": app.name,
                 "port": app.port,
                 "udp_port": app.udp_port,
-                "broadcast": app.broadcast,
+                "broadcast": normalized_broadcast,
                 "downloads": str(app.downloads),
             })
         self.notify_subscribers()
@@ -94,6 +94,8 @@ class GuiBridge:
         with self._lock:
             app = self._app
             defaults = dict(self.defaults)
+        if app is None:
+            defaults["detected_broadcast"] = detect_broadcast_address()
         return {
             "started": app is not None,
             "defaults": defaults,
@@ -258,7 +260,7 @@ class GuiServer:
                             name=body.get("name", ""),
                             port=body.get("port", 5000),
                             udp_port=body.get("udp_port", 9999),
-                            broadcast=body.get("broadcast", "255.255.255.255"),
+                            broadcast=body.get("broadcast", AUTO_BROADCAST),
                             downloads=body.get("downloads", "downloads"),
                         )
                         self._send_json(200, bridge.snapshot())
@@ -357,7 +359,7 @@ class GuiServer:
         return Handler
 
 
-def run_gui(*, name=None, port=5000, udp_port=9999, broadcast="255.255.255.255",
+def run_gui(*, name=None, port=5000, udp_port=9999, broadcast=AUTO_BROADCAST,
             downloads="downloads", ui_port=0, open_browser=True):
     defaults = {
         "name": name or "",
@@ -409,13 +411,20 @@ def _port_number(value):
     return port
 
 
+def _broadcast_address(value):
+    try:
+        return parse_broadcast_arg(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("địa chỉ broadcast phải là IPv4 hợp lệ hoặc 'auto'") from exc
+
+
 def main():
     parser = argparse.ArgumentParser(description="Giao diện web cục bộ cho LAN Chat")
     parser.add_argument("--name", default=None, help="tên hiển thị (bỏ trống để nhập trên giao diện)")
     parser.add_argument("--port", default=5000, type=_port_number, help="cổng TCP local")
     parser.add_argument("--udp-port", default=9999, type=_port_number, help="cổng UDP chung")
-    parser.add_argument("--bcast", default="255.255.255.255", type=ipaddress.IPv4Address,
-                        help="địa chỉ IPv4 broadcast")
+    parser.add_argument("--bcast", default=AUTO_BROADCAST, type=_broadcast_address,
+                        help="địa chỉ IPv4 broadcast hoặc 'auto' để tự dò theo mạng đang dùng (mặc định: auto)")
     parser.add_argument("--downloads", default="downloads", help="thư mục lưu file nhận")
     parser.add_argument("--ui-port", default=0, type=int, help="cổng HTTP giao diện cục bộ")
     parser.add_argument("--no-open", action="store_true", help="không tự mở trình duyệt")

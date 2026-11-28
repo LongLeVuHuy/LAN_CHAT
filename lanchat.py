@@ -8,7 +8,7 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.patch_stdout import patch_stdout
 
 import protocol
-from peer import LanChat
+from peer import AUTO_BROADCAST, LanChat, parse_broadcast_arg
 
 HELP = """Lệnh trong LAN Chat
   /list                              Xem peer online và số tin chưa đọc
@@ -95,13 +95,20 @@ def port_number(value):
     return port
 
 
+def _broadcast_address(value):
+    try:
+        return parse_broadcast_arg(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("địa chỉ broadcast phải là IPv4 hợp lệ hoặc 'auto'") from exc
+
+
 def main():
     parser = argparse.ArgumentParser(description="Chat và chia sẻ file qua LAN")
     parser.add_argument("--name", required=True, help="tên hiển thị")
     parser.add_argument("--port", default=5000, type=port_number, help="cổng TCP local")
     parser.add_argument("--udp-port", default=9999, type=port_number, help="cổng UDP chung")
-    parser.add_argument("--bcast", default="255.255.255.255", type=ipaddress.IPv4Address,
-                        help="địa chỉ IPv4 broadcast")
+    parser.add_argument("--bcast", default=AUTO_BROADCAST, type=_broadcast_address,
+                        help="địa chỉ IPv4 broadcast hoặc 'auto' để tự dò theo mạng đang dùng (mặc định: auto)")
     parser.add_argument("--downloads", default="downloads", help="thư mục lưu file nhận")
     parser.add_argument("--gui", action="store_true", help="mở giao diện web thay cho console")
     parser.add_argument("--ui-port", default=0, type=int, help="cổng HTTP giao diện cục bộ")
