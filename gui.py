@@ -26,6 +26,7 @@ class GuiBridge:
     def __init__(self, defaults, app=None):
         self.defaults = dict(defaults)
         self._lock = threading.Lock()
+        self._start_lock = threading.Lock()
         self._app = app
         self._owns_app = app is None
         self._subscribers = set()
@@ -59,33 +60,67 @@ class GuiBridge:
         with self._lock:
             return self._app
 
-    def start_app(self, *, name, port, udp_port, broadcast, downloads):
+    def start_app(self, *, name, port, udp_port, broadcast, downloads, restart=False):
+        valid_name = protocol.peer_name(str(name).strip())
+        tcp_port = parse_port_arg(port)
+        udp_port_num = parse_port_arg(udp_port)
         normalized_broadcast = parse_broadcast_arg(broadcast)
-        if not 1 <= int(port) <= 65535 or not 1 <= int(udp_port) <= 65535:
-            raise ValueError("Cổng phải nằm trong khoảng 1–65535.")
-        app = LanChat(
-            name=name,
-            port=int(port),
-            udp_port=int(udp_port),
-            broadcast=normalized_broadcast,
-            downloads=downloads or "downloads",
-            notify=lambda line: print(line, flush=True),
-            on_event=self._on_app_event,
-        )
-        app.start()
-        with self._lock:
-            if self._app is not None:
-                app.close()
-                raise ValueError("Phiên LAN Chat đã được khởi động.")
-            self._app = app
-            self._owns_app = True
-            self.defaults.update({
-                "name": app.name,
-                "port": app.port,
-                "udp_port": app.udp_port,
-                "broadcast": normalized_broadcast,
-                "downloads": str(app.downloads),
-            })
+        target_downloads = str(downloads or "downloads").strip() or "downloads"
+
+        with self._start_lock:
+            with self._lock:
+                old_app = self._app
+                prev_cfg = dict(self.defaults)
+                if old_app is not None and not restart:
+                    raise ValueError("Phiên LAN Chat đã được khởi động.")
+                if restart and old_app is not None:
+                    self._app = None
+                else:
+                    old_app = None
+            if old_app is not None:
+                old_app.close()
+
+            app = LanChat(
+                name=valid_name,
+                port=tcp_port,
+                udp_port=udp_port_num,
+                broadcast=normalized_broadcast,
+                downloads=target_downloads,
+                notify=lambda line: print(line, flush=True),
+                on_event=self._on_app_event,
+            )
+            try:
+                app.start()
+            except OSError:
+                if old_app is not None:
+                    try:
+                        rollback = LanChat(
+                            name=prev_cfg["name"],
+                            port=int(prev_cfg["port"]),
+                            udp_port=int(prev_cfg["udp_port"]),
+                            broadcast=prev_cfg["broadcast"],
+                            downloads=prev_cfg["downloads"],
+                            notify=lambda line: print(line, flush=True),
+                            on_event=self._on_app_event,
+                        )
+                        rollback.start()
+                        with self._lock:
+                            self._app = rollback
+                            self._owns_app = True
+                        self.notify_subscribers()
+                    except Exception:
+                        pass
+                raise
+            with self._lock:
+                self._app = app
+                self._owns_app = True
+                self.defaults.update({
+                    "name": app.name,
+                    "port": app.port,
+                    "udp_port": app.udp_port,
+                    "broadcast": normalized_broadcast,
+                    "downloads": str(app.downloads),
+                })
         self.notify_subscribers()
         return app
 
@@ -93,17 +128,19 @@ class GuiBridge:
         with self._lock:
             app = self._app
             defaults = dict(self.defaults)
-        if app is None:
-            defaults["detected_broadcast"] = detect_broadcast_address()
+        defaults["detected_broadcast"] = detect_broadcast_address()
         return {
             "started": app is not None,
             "defaults": defaults,
             "state": app.get_state() if app is not None else None,
         }
 
-    def close(self):
+    def request_shutdown(self):
         self._stop.set()
         self.notify_subscribers()
+
+    def close(self):
+        self.request_shutdown()
         with self._lock:
             app = self._app if self._owns_app else None
             self._app = None
@@ -217,6 +254,8 @@ class GuiServer:
                         self.wfile.flush()
                         try:
                             sub.get(timeout=15)
+                            if bridge._stop.is_set():
+                                break
                             # Coalesce rapid state updates within 30ms.
                             while True:
                                 sub.get(timeout=0.03)
@@ -253,6 +292,13 @@ class GuiServer:
                 parsed = urllib.parse.urlsplit(self.path)
                 path = parsed.path
                 try:
+                    if path == "/api/quit":
+                        self.close_connection = True
+                        self._send_json(200, {"ok": True})
+                        self.wfile.flush()
+                        threading.Timer(0.15, bridge.request_shutdown).start()
+                        return
+
                     if path == "/api/start":
                         body = self._read_json()
                         bridge.start_app(
@@ -261,6 +307,7 @@ class GuiServer:
                             udp_port=body.get("udp_port", 9999),
                             broadcast=body.get("broadcast", AUTO_BROADCAST),
                             downloads=body.get("downloads", "downloads"),
+                            restart=bool(body.get("restart", False)),
                         )
                         self._send_json(200, bridge.snapshot())
                         return
@@ -272,8 +319,6 @@ class GuiServer:
                     elif path == "/api/open-chat":
                         body = self._read_json()
                         app.open_chat_by_id(str(body.get("peer_id", "")))
-                    elif path == "/api/leave-chat":
-                        app.leave()
                     elif path == "/api/send":
                         body = self._read_json()
                         kind = body.get("kind")
@@ -390,8 +435,8 @@ def run_gui(*, name=None, port=5000, udp_port=9999, broadcast=AUTO_BROADCAST,
         threading.Timer(0.25, lambda: webbrowser.open(url)).start()
 
     try:
-        while True:
-            threading.Event().wait(1)
+        while not bridge._stop.is_set():
+            bridge._stop.wait(0.5)
     except KeyboardInterrupt:
         pass
     finally:

@@ -20,8 +20,8 @@ Guidance for coding agents working in this repository (`LAN_CHAT`).
 |---|---|
 | `protocol.py` | 4-byte big-endian length-prefixed UTF-8 JSON framing (`MAX_FRAME = 64 KiB`, `CHUNK_SIZE = 64 KiB`), `HELLO` UDP presence encode/decode, peer/group/filename validators (`ProtocolError`). |
 | `peer.py` | `LanChat` core: subnet broadcast detection, UDP discovery & expiry, smart IP reconnect matching, TCP 1-1 & group messaging, chunked `HISTORY_SYNC`, separate TCP file transfers, thread safety via `self._lock`, `self._send_locks`, and `self._output_lock`. |
-| `gui.py` | Local `127.0.0.1` HTTP + SSE server (`GuiBridge`, `GuiServer`) bridging `LanChat` state and actions to the web UI. |
-| `ui.html` | Single-file responsive web frontend (1-1 chat, group chat, live member modal, drag-and-drop file upload, socket log drawer). |
+| `gui.py` | Local `127.0.0.1` HTTP + SSE server (`GuiBridge`, `GuiServer`) bridging `LanChat` state and actions to the web UI, supporting live UDP/TCP network reconfiguration (`POST /api/start` with `restart`) and clean process shutdown (`POST /api/quit`). |
+| `ui.html` | Single-file responsive web frontend (LAN notice & custom UDP broadcast/TCP port modal, 1-1 chat, group chat, live member modal, drag-and-drop file upload, socket log drawer, `"Tắt chat"` exit flow). |
 | `lanchat.py` | Console CLI entry point (`prompt_toolkit`), supporting `--gui` to launch the web UI. |
 | `README.md` / `giai_thich_he_thong.md` / `bao_cao.tex` | Vietnamese documentation and project report. |
 

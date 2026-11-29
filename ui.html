@@ -62,6 +62,7 @@
     .conv-preview { font-size:12px; color:var(--text-muted); }
     .unread-badge { min-width:19px; height:19px; padding:0 6px; border-radius:999px; background:var(--primary); color:#fff; font-size:11px; font-weight:700; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
     .empty-side { padding:10px 12px; font-size:12px; color:var(--text-muted); }
+    .sidebar-footer { padding:10px 12px; border-top:1px solid var(--border); flex-shrink:0; }
 
     /* Main chat pane */
     .main { flex:1; display:flex; flex-direction:column; height:100%; min-width:0; background:var(--surface); position:relative; }
@@ -143,6 +144,9 @@
     .toast-wrap { position:fixed; top:16px; right:16px; display:flex; flex-direction:column; gap:8px; z-index:80; pointer-events:none; }
     .toast { pointer-events:auto; min-width:240px; max-width:340px; padding:10px 14px; border-radius:12px; background:var(--surface); border:1px solid var(--border); box-shadow:var(--shadow); font-size:13px; cursor:pointer; }
     .toast.err { border-left:4px solid var(--red); } .toast.info { border-left:4px solid var(--primary); }
+    .lan-notice { padding:10px 12px; border-radius:12px; background:var(--primary-soft); border:1px solid var(--primary); font-size:12px; line-height:1.5; }
+    .lan-notice ul { margin:4px 0 0; padding-left:18px; }
+    .bcast-picks { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
 
     @media (max-width:1060px) { .log-drawer.open { position:fixed; right:0; top:0; z-index:50; box-shadow:var(--shadow); } }
     @media (max-width:860px) { .sidebar { width:260px; min-width:220px; } }
@@ -172,6 +176,9 @@
             <span id="mePorts"></span>
           </div>
         </div>
+        <button id="configBtn" class="icon-btn" title="Cấu hình mạng LAN (UDP / TCP)">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.84 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
         <button id="themeBtn" class="icon-btn" title="Đổi giao diện Sáng / Tối">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>
         </button>
@@ -190,6 +197,9 @@
           <button id="newGroupBtn" class="pill-btn">+ Tạo nhóm</button>
         </div>
         <div id="groupList"></div>
+      </div>
+      <div class="sidebar-footer">
+        <button id="quitBtn" type="button" class="btn-soft btn-danger" style="width:100%">⏻ Tắt chat (Thoát ứng dụng)</button>
       </div>
     </aside>
 
@@ -237,20 +247,32 @@
   <!-- Modals -->
   <div id="startModal" class="modal-backdrop">
     <form id="startForm" class="modal">
-      <div class="modal-head"><h3 class="modal-title">Tham gia LAN Chat</h3></div>
+      <div class="modal-head">
+        <h3 id="startModalTitle" class="modal-title">Tham gia LAN Chat</h3>
+        <button id="closeStartBtn" type="button" class="icon-btn" style="display:none" onclick="closeModal('startModal')">✕</button>
+      </div>
+      <div class="lan-notice">
+        <strong>Lưu ý kết nối mạng LAN:</strong>
+        <ul>
+          <li>Các máy phải <strong>kết nối chung một mạng LAN / Wi-Fi / Hotspot</strong> (tránh Wi-Fi công cộng bật cô lập thiết bị).</li>
+          <li>Phải nhập <strong>cùng Cổng UDP</strong> (mặc định <code>9999</code>) và <strong>cùng Broadcast IP</strong> (chọn <code>auto</code> hoặc nhập IP subnet) mới nhận diện được nhau.</li>
+          <li><strong>Cổng TCP</strong> dùng để chat và gửi tệp (mở nhiều cửa sổ trên 1 máy cần khác cổng TCP).</li>
+        </ul>
+      </div>
       <div class="field"><label>Tên hiển thị</label><input id="startName" type="text" placeholder="Ví dụ: Quân" maxlength="40" required /></div>
       <div class="field-row">
         <div class="field"><label>Cổng TCP</label><input id="startPort" type="number" min="1" max="65535" value="5000" required /></div>
-        <div class="field"><label>Cổng UDP</label><input id="startUdpPort" type="number" min="1" max="65535" value="9999" required /></div>
+        <div class="field"><label>Cổng UDP Broadcast</label><input id="startUdpPort" type="number" min="1" max="65535" value="9999" required /></div>
       </div>
       <div class="field-row">
         <div class="field">
-          <label>Broadcast IP</label><input id="startBcast" type="text" value="auto" placeholder="auto" required />
-          <small id="startBcastHint" style="display:block;margin-top:4px;font-size:12px;color:var(--text-muted)"></small>
+          <label>Địa chỉ UDP Broadcast</label><input id="startBcast" type="text" value="auto" placeholder="auto hoặc 192.168.1.255" required />
+          <div id="bcastPicks" class="bcast-picks"></div>
+          <small id="startBcastHint" style="display:block;margin-top:3px;font-size:11px;color:var(--text-muted)"></small>
         </div>
         <div class="field"><label>Thư mục nhận file</label><input id="startDownloads" type="text" value="downloads" required /></div>
       </div>
-      <button type="submit" class="btn-primary">Bắt đầu kết nối</button>
+      <button id="startSubmitBtn" type="submit" class="btn-primary">Bắt đầu kết nối</button>
     </form>
   </div>
 
@@ -284,12 +306,19 @@
     </div>
   </div>
 
+  <div id="closedOverlay" class="modal-backdrop">
+    <div class="modal" style="text-align:center">
+      <h3 class="modal-title">Đã tắt LAN Chat</h3>
+      <p style="margin:0;color:var(--text-muted);line-height:1.55">Tiến trình ứng dụng đã dừng hoàn toàn. Bạn có thể đóng tab này; khi chạy lại <code>gui.py</code> trên cùng mạng LAN, lịch sử chat sẽ tự động khôi phục nếu người chat cùng vẫn đang mở ứng dụng.</p>
+    </div>
+  </div>
+
   <div id="toastWrap" class="toast-wrap"></div>
 
   <script>
     const PALETTE = ["#0084ff","#7c3aed","#059669","#db2777","#d97706","#0891b2","#4f46e5","#dc2626"];
     const EMOJIS = ["😀","😂","😍","🥳","👍","👏","🙏","🔥","❤️","🎉","😎","🤔","😅","😭","🤝","✅","📎","🚀"];
-    let appState = null, prevSnapshot = null, eventSource = null, searchQuery = "", activeMembersModalGroupId = null, mobileShowList = false;
+    let appState = null, prevSnapshot = null, latestDefaults = {}, eventSource = null, searchQuery = "", activeMembersModalGroupId = null, mobileShowList = false, isReconfigMode = false;
     const $ = (id) => document.getElementById(id);
 
     function el(tag, props = {}, ...kids) {
@@ -335,18 +364,33 @@
       for (const g of next.groups) if (g.unread > (oldGroups.get(g.id) || 0)) showToast(`[${g.name}]: ${g.last_message || "Tin nhắn mới"}`, "info", () => openConv("group", g.id));
     }
 
+    function openStartModal(d, reconfig = false) {
+      isReconfigMode = reconfig;
+      $("startModalTitle").textContent = reconfig ? "Cấu hình mạng LAN (UDP / TCP)" : "Tham gia LAN Chat";
+      $("startSubmitBtn").textContent = reconfig ? "Áp dụng & Kết nối lại" : "Bắt đầu kết nối";
+      $("closeStartBtn").style.display = reconfig ? "inline-flex" : "none";
+      $("startName").value = d.name || "";
+      $("startPort").value = d.port || 5000;
+      $("startUdpPort").value = d.udp_port || 9999;
+      $("startBcast").value = d.broadcast || "auto";
+      $("startDownloads").value = d.downloads || "downloads";
+      const picks = $("bcastPicks"); picks.textContent = "";
+      const opts = ["auto"];
+      if (d.detected_broadcast && !opts.includes(d.detected_broadcast)) opts.push(d.detected_broadcast);
+      if (!opts.includes("127.255.255.255")) opts.push("127.255.255.255");
+      for (const val of opts) picks.append(el("button", { type: "button", className: "pill-btn", text: val, onclick: () => { $("startBcast").value = val; } }));
+      $("startBcastHint").textContent = d.detected_broadcast ? `Subnet hiện tại: ${d.detected_broadcast}` : `Dùng "auto" để tự dò hoặc nhập IPv4 broadcast`;
+      openModal("startModal");
+    }
+
     function renderSnapshot(payload) {
       if (!payload) return;
+      latestDefaults = payload.defaults || {};
       if (!payload.started) {
-        const d = payload.defaults || {};
-        $("startName").value = d.name || ""; $("startPort").value = d.port || 5000;
-        $("startUdpPort").value = d.udp_port || 9999; $("startBcast").value = d.broadcast || "auto";
-        $("startDownloads").value = d.downloads || "downloads";
-        $("startBcastHint").textContent = d.detected_broadcast ? `Để "auto" để tự dò (hiện tại: ${d.detected_broadcast})` : `Để "auto" để tự dò theo mạng đang dùng`;
-        openModal("startModal");
+        openStartModal(latestDefaults, false);
         return;
       }
-      closeModal("startModal");
+      if (!isReconfigMode) closeModal("startModal");
       detectUnread(prevSnapshot, payload.state);
       prevSnapshot = appState = payload.state;
       renderAll();
@@ -361,7 +405,7 @@
       $("meDot").className = "dot " + me.status;
       $("statusDot").style.background = me.status === "online" ? "var(--green)" : "var(--amber)";
       $("statusText").textContent = me.status;
-      $("mePorts").textContent = `TCP ${me.port} · UDP ${me.udp_port}`;
+      $("mePorts").textContent = `TCP ${me.port} · UDP ${me.udp_port} · ${me.broadcast}`;
       renderSidebar();
       renderActiveChat();
       renderLogs();
@@ -446,7 +490,6 @@
         $("activeTitle").textContent = name;
         $("activeSubtitle").textContent = peer && peer.online ? `${peer.address}:${peer.port} · ${peer.status}` : (peer && peer.address ? `Đã offline (${peer.address}) · chỉ xem lịch sử` : "Đã offline (chỉ xem lịch sử)");
         canSend = Boolean(peer && peer.online);
-        actions.append(el("button", { className: "btn-soft", text: "Ngắt chat", onclick: async () => { try { renderSnapshot((await api("/api/leave-chat", {})).state); } catch (e) { showToast(e.message, "err"); } } }));
       } else {
         const g = appState.groups.find(x => x.id === active.id);
         av.style.display = "inline-flex"; av.style.background = colorFor(active.id); av.textContent = "#";
@@ -548,12 +591,30 @@
     }
 
     applyTheme();
+    $("configBtn").onclick = () => {
+      if (!appState) return;
+      const me = appState.me;
+      openStartModal({
+        name: me.name, port: me.port, udp_port: me.udp_port,
+        broadcast: latestDefaults.broadcast || me.broadcast || "auto",
+        detected_broadcast: latestDefaults.detected_broadcast || me.broadcast,
+        downloads: me.downloads,
+      }, true);
+    };
     $("themeBtn").onclick = () => { localStorage.setItem("lanchat_dark", localStorage.getItem("lanchat_dark") === "1" ? "0" : "1"); applyTheme(); };
     $("logBtn").onclick = () => { $("logDrawer").classList.toggle("open"); $("logBtn").classList.toggle("active"); };
     $("closeLogBtn").onclick = () => { $("logDrawer").classList.remove("open"); $("logBtn").classList.remove("active"); };
     $("mobileBackBtn").onclick = () => { mobileShowList = true; document.body.classList.remove("mobile-chat"); };
     $("searchInput").oninput = (e) => { searchQuery = e.target.value; if (appState) renderSidebar(); };
     $("statusToggle").onclick = async () => { if (!appState) return; try { renderSnapshot((await api("/api/status", { status: appState.me.status === "online" ? "away" : "online" })).state); } catch (e) { showToast(e.message, "err"); } };
+    $("quitBtn").onclick = async () => {
+      $("quitBtn").disabled = true;
+      try { await api("/api/quit", {}); } catch (_) {}
+      if (eventSource) { eventSource.close(); eventSource = null; }
+      for (const id of ["startModal", "createGroupModal", "membersModal"]) closeModal(id);
+      $("msgInput").disabled = $("attachBtn").disabled = $("emojiBtn").disabled = $("sendBtn").disabled = true;
+      openModal("closedOverlay");
+    };
     $("newGroupBtn").onclick = openCreateGroupModal;
     $("sendBtn").onclick = sendCurrentMessage;
     $("msgInput").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendCurrentMessage(); } };
@@ -572,8 +633,17 @@
 
     $("startForm").onsubmit = async (e) => {
       e.preventDefault();
-      try { renderSnapshot(await api("/api/start", { name: $("startName").value.trim(), port: +$("startPort").value, udp_port: +$("startUdpPort").value, broadcast: $("startBcast").value.trim(), downloads: $("startDownloads").value.trim() })); }
-      catch (err) { showToast(err.message, "err"); }
+      const reconfig = isReconfigMode;
+      try {
+        const res = await api("/api/start", {
+          name: $("startName").value.trim(), port: +$("startPort").value, udp_port: +$("startUdpPort").value,
+          broadcast: $("startBcast").value.trim(), downloads: $("startDownloads").value.trim(), restart: reconfig,
+        });
+        isReconfigMode = false;
+        closeModal("startModal");
+        renderSnapshot(res);
+        if (reconfig) showToast("Đã áp dụng cấu hình mạng mới.", "info");
+      } catch (err) { showToast(err.message, "err"); }
     };
     $("createGroupForm").onsubmit = async (e) => {
       e.preventDefault();

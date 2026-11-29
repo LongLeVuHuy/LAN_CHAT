@@ -1,185 +1,247 @@
 # LAN Chat và Chia sẻ File
 
-**LAN Chat** là ứng dụng nhắn tin và truyền tệp ngang hàng (P2P) trong mạng nội bộ IPv4. Các máy tự động tìm thấy nhau qua **UDP Broadcast**, trao đổi tin nhắn 1-1 / nhóm và đồng bộ lịch sử qua **TCP**, đồng thời mở kết nối **TCP riêng** cho từng lượt gửi tệp để cuộc trò chuyện không bị gián đoạn khi đang truyền file. Toàn bộ trạng thái hội thoại nằm trong bộ nhớ RAM (không dùng cơ sở dữ liệu) và được giữ lại chừng nào còn ít nhất một thành viên đang hoạt động.
+**LAN Chat** là ứng dụng nhắn tin và gửi tệp ngang hàng (Peer-to-Peer) trong mạng nội bộ IPv4 bằng Python 3.11+.
 
-## Tính năng chính
+- **Không cần máy chủ trung tâm**: Các máy tự tìm thấy nhau qua **UDP Broadcast**, nhắn tin 1-1 / chat nhóm và đồng bộ lịch sử qua **TCP**.
+- **Không dùng cơ sở dữ liệu (RAM-only)**: Lịch sử chat, danh sách bạn và nhóm nằm hoàn toàn trong RAM khi còn ít nhất một người đang mở ứng dụng. Nếu bạn bấm **Tắt chat** để thoát ứng dụng rồi mở lại, lịch sử sẽ tự động khôi phục từ máy người chat cùng nếu họ chưa tắt.
+- **Lưu tệp về máy**: Mỗi lượt gửi tệp mở một kết nối TCP riêng để không làm gián đoạn luồng chat và lưu tệp trực tiếp vào thư mục `downloads/` của người nhận.
+- **Hai giao diện**: Giao diện web hiện đại (`gui.py`) và giao diện dòng lệnh (`lanchat.py`).
 
-- **Tự động phát hiện peer (`--bcast auto`)**: Mặc định tự động dò đúng địa chỉ broadcast của subnet đang kết nối (ví dụ `172.20.10.15` cho Hotspot `/28`, `192.168.1.255` cho Wi-Fi `/24`), tự cập nhật khi đổi mạng và tự lùi về `127.255.255.255` nếu máy chưa nối mạng.
-- **Chạy đa kịch bản linh hoạt**: Hỗ trợ chạy nhiều máy trong cùng LAN/Hotspot, nhiều cửa sổ trên cùng một máy, hoặc kết hợp đồng thời cả hai mà không cần cấu hình broadcast thủ công.
-- **Chat 1-1 & Khôi phục lịch sử thông minh theo IP (RAM-only)**:
-  - Khi một peer tắt rồi mở lại từ cùng địa chỉ IP, hệ thống tự nhận diện theo thứ tự ưu tiên: trùng `(IP, port)` -> peer offline cùng IP và cùng tên -> peer offline duy nhất ở cùng IP (kể cả khi đổi cổng TCP hoặc đổi tên hiển thị), đồng thời không làm lẫn lịch sử khi mở nhiều cửa sổ song song trên cùng một máy.
-  - Peer còn hoạt động sẽ gộp lịch sử và **đồng bộ ngược lại** toàn bộ lịch sử 1-1 (cũng như các nhóm chưa rời) qua nhiều frame `HISTORY_SYNC` chia lô dưới giới hạn `64 KiB`.
-- **Chat nhóm linh hoạt (rời nhóm, thêm lại & xem tin nhắn cũ)**:
-  - Tạo nhóm, mở/rời nhóm, **thêm lại người đã rời nhóm**, đếm số tin chưa đọc.
-  - Khi thêm thành viên mới hoặc thêm lại người cũ vào nhóm, hệ thống tự động đồng bộ lại toàn bộ lịch sử tin nhắn trước đó của nhóm theo đúng thứ tự thời gian và thông báo tới các thành viên hiện tại.
-- **Truyền file trực tiếp và lưu về máy**:
-  - Mỗi lượt gửi file chạy trên luồng và kết nối TCP riêng, không chặn chat 1-1 hay chat nhóm, hiển thị tiến độ theo phần trăm.
-  - File nhận được luôn được ghi an toàn qua tệp tạm `.part` rồi lưu vào thư mục `downloads/` (hoặc `--downloads`), tự động đánh số `(1)`, `(2)`, ... khi trùng tên để giữ nguyên tệp cũ.
-- **Hai chế độ giao diện**:
-  - **Web GUI cục bộ** (`gui.py` + `ui.html`): Dùng hoàn toàn thư viện chuẩn Python (`http.server`, SSE `/api/events`), hỗ trợ giao diện Sáng/Tối, kéo-thả gửi file, quản lý thành viên nhóm trực tiếp, nhật ký Socket và bố cục responsive cho cả màn hình hẹp / di động.
-  - **Console CLI** (`lanchat.py`): Giao diện dòng lệnh với `prompt_toolkit`, giữ nguyên dòng đang gõ dở khi có tin mới hoặc tiến độ gửi file.
+---
 
-## Cấu trúc dự án
+## Mục lục
 
-| Tệp / Thư mục | Vai trò |
-|---|---|
-| `peer.py` | Lõi xử lý P2P (`LanChat`), tự dò broadcast, UDP discovery, khớp IP thông minh, TCP chat 1-1/nhóm, đồng bộ `HISTORY_SYNC` và truyền file |
-| `protocol.py` | Định dạng bản tin JSON theo frame độ dài 4-byte (`MAX_FRAME = 64 KiB`, `CHUNK_SIZE = 64 KiB`) và kiểm tra hợp lệ ID, tên peer, nhóm |
-| `gui.py` | HTTP/SSE bridge (`GuiBridge`, `GuiServer`) phục vụ giao diện web cục bộ trên `127.0.0.1` |
-| `ui.html` | Giao diện web một tệp (chat 1-1, chat nhóm, kéo-thả gửi file, modal thành viên, nhật ký socket, responsive) |
-| `lanchat.py` | Điểm vào chính cho Console CLI (`--gui` để mở giao diện web) |
-| `requirements.txt` | Khai báo phụ thuộc tối thiểu (`prompt_toolkit` cho CLI) |
-| `giai_thich_he_thong.md` | Tài liệu giải thích chi tiết kiến trúc, giao thức và luồng hoạt động |
-| `bao_cao.tex` / `bao_cao.pdf` | Mã nguồn LaTeX và bản PDF báo cáo đồ án |
-| `LAN_Chat_Socket_Project.docx.pdf` | Tài liệu mô tả yêu cầu đồ án gốc |
+1. [Chuẩn bị trước khi chạy (Cho tất cả thành viên)](#1-chuẩn-bị-trước-khi-chạy-cho-tất-cả-thành-viên)
+2. [Hướng dẫn sử dụng Web GUI (Khuyên dùng)](#2-hướng-dẫn-sử-dụng-web-gui-khuyên-dùng)
+3. [Ba kịch bản chạy thử cho nhóm](#3-ba-kịch-bản-chạy-thử-cho-nhóm)
+4. [Hướng dẫn sử dụng Console CLI](#4-hướng-dẫn-sử-dụng-console-cli)
+5. [Xử lý lỗi thường gặp](#5-xử-lý-lỗi-thường-gặp)
+6. [Cấu trúc mã nguồn & Tài liệu chi tiết](#6-cấu-trúc-mã-nguồn--tài-liệu-chi-tiết)
 
-## Cài đặt (Windows & Linux)
+---
 
-Yêu cầu **Python 3.11 trở lên**.
+## 1. Chuẩn bị trước khi chạy (Cho tất cả thành viên)
+
+### Bước 1.1: Tải mã nguồn và cài môi trường Python
+
+Yêu cầu: **Python 3.11 trở lên** và **Git**.
 
 **Trên Windows (PowerShell):**
 
-~~~powershell
+```powershell
 git clone https://github.com/LongLeVuHuy/LAN_CHAT.git
 cd LAN_CHAT
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-~~~
+```
 
-**Trên Linux (bash):**
+**Trên Linux / macOS (Terminal):**
 
-~~~bash
+```bash
 git clone https://github.com/LongLeVuHuy/LAN_CHAT.git
 cd LAN_CHAT
 python3 -m venv .venv
 ./.venv/bin/python -m pip install -r requirements.txt
-~~~
+```
 
-*(Nếu Ubuntu/Debian báo thiếu `venv`, cài trước bằng `sudo apt update && sudo apt install -y python3-venv`.)*
+> *(Nếu Ubuntu/Debian báo thiếu module `venv`, chạy trước `sudo apt update && sudo apt install -y python3-venv`. Nếu chỉ dùng giao diện web `gui.py`, Python thuần chuẩn 3.11+ đã đủ chạy mà không cần thư viện ngoài.)*
 
-Nếu đã clone từ trước, kéo bản cập nhật mới nhất bằng:
+Khi nhóm có cập nhật mới trên GitHub, mở terminal trong thư mục `LAN_CHAT` và chạy:
 
-~~~bash
+```bash
 git pull origin main
-~~~
+```
 
-## Hướng dẫn sử dụng
+### Bước 1.2: Kết nối chung mạng LAN / Wi-Fi / Hotspot
 
-### 1. Giao diện Web (GUI)
+- **Tất cả các máy trong nhóm phải kết nối vào cùng một mạng** (cùng Wi-Fi gia đình/văn phòng, cùng bộ phát LAN, hoặc tất cả bắt chung **Mobile Hotspot** phát từ một điện thoại).
+- **Tránh Wi-Fi trường học / quán cà phê / khách sạn**, vì nhiều nơi bật chế độ cô lập thiết bị (**AP / Client Isolation**) khiến hai máy cùng Wi-Fi vẫn bị chặn không nhìn thấy nhau.
+- Kiểm tra nhanh hai máy có thông mạng với nhau không:
+  - Xem IP máy mình: gõ `ipconfig` (Windows) hoặc `ip a` (Linux/macOS).
+  - Thử `ping <IP-máy-bạn>` (ví dụ `ping 192.168.1.15`). Nếu thấy phản hồi (`Reply from ...`), mạng đã thông.
 
-Khởi chạy `gui.py` để mở trình duyệt và nhập thông tin trực tiếp trên modal, hoặc truyền tham số ngay trên dòng lệnh:
+### Bước 1.3: Mở Firewall (Rất quan trọng khi chạy khác máy)
 
-~~~powershell
-# Windows (PowerShell)
-.\.venv\Scripts\python.exe gui.py
+Khi chạy lần đầu trên **Windows**, nếu cửa sổ **Windows Defender Firewall** hiện lên hỏi quyền cho `python.exe`:
+- Tích chọn cả **Private networks** (và Public nếu đang đặt nhầm profile mạng) → bấm **Allow access**.
+- Nên đặt mạng Wi-Fi/Hotspot đang dùng sang chế độ **Private network** trong Settings của Windows để không bị chặn gói UDP/TCP đến.
+
+Nếu chạy trên **Linux có bật `ufw`**, mở cổng UDP `9999` và cổng TCP `5000` (hoặc dải cổng muốn dùng):
+
+```bash
+sudo ufw allow 9999/udp
+sudo ufw allow 5000:5010/tcp
+```
+
+---
+
+## 2. Hướng dẫn sử dụng Web GUI (Khuyên dùng)
+
+### Bước 2.1: Khởi chạy giao diện web
+
+Mỗi thành viên mở terminal ngay trong thư mục `LAN_CHAT` và chạy:
+
+- **Windows (PowerShell):**
+  ```powershell
+  .\.venv\Scripts\python.exe gui.py
+  ```
+- **Linux / macOS:**
+  ```bash
+  ./.venv/bin/python gui.py
+  ```
+
+*(Hoặc điền sẵn tên từ dòng lệnh: `.\.venv\Scripts\python.exe gui.py --name Minh`.)*
+
+Trình duyệt sẽ tự động mở một địa chỉ cục bộ dạng `http://127.0.0.1:<cổng-ngẫu-nhiên>`.
+
+### Bước 2.2: Nhập thông tin kết nối trên trình duyệt
+
+Ngay khi mở trang web, hộp thoại **Tham gia LAN Chat** hiện ra kèm **Lưu ý kết nối mạng LAN**:
+
+| Ô nhập | Giá trị khuyên dùng | Giải thích cho thành viên nhóm |
+|---|---|---|
+| **Tên hiển thị** | Tên của bạn (ví dụ `An`, `Bình`) | Độ dài 1–40 ký tự. |
+| **Cổng TCP** | `5000` (mỗi người 1 máy) | Dùng để nhận tin nhắn và file. **Hai máy khác nhau dùng chung `5000` bình thường.** Nếu mở nhiều cửa sổ trên **cùng 1 máy**, mỗi cửa sổ phải nhập cổng TCP khác nhau (`5001`, `5002`, ...). |
+| **Cổng UDP Broadcast** | `9999` | **Bắt buộc giống nhau ở mọi máy/cửa sổ** thì mới tìm thấy nhau. |
+| **Địa chỉ UDP Broadcast** | `auto` | Giao diện có nút chọn nhanh: `auto` (tự dò subnet Wi-Fi/Hotspot), IP subnet hiện tại (ví dụ `192.168.1.255`), hoặc `127.255.255.255` (chỉ test nội bộ trên 1 máy). |
+| **Thư mục nhận file** | `downloads` | File bạn bè gửi sẽ tự lưu vào đây. |
+
+Nhấn **Bắt đầu kết nối**. Sau 1–3 giây, tên của các thành viên cùng mạng sẽ tự xuất hiện ở cột **Mọi người**.
+
+### Bước 2.3: Các thao tác chat, nhóm, gửi file & đổi cấu hình mạng
+
+- **Chat 1-1**: Bấm vào tên một người ở cột **Mọi người** → nhập tin nhắn hoặc thả emoji và nhấn `Enter` để gửi. Nếu bên kia chưa mở khung chat với bạn, cột trái của họ sẽ hiện chấm số tin chưa đọc + thông báo góc trên phải.
+- **Chat nhóm**:
+  - Bấm **`+ Tạo nhóm`** → đặt tên nhóm và tích chọn các bạn đang online.
+  - Bấm nút **Thành viên** trên thanh tiêu đề nhóm để xem ai đang `online`/`offline` theo thời gian thực, hoặc bấm **`+ Thêm`** để mời người mới / **thêm lại người đã rời nhóm** (hệ thống tự động đồng bộ lại toàn bộ lịch sử tin nhắn cũ của nhóm cho họ).
+  - Bấm **Rời nhóm** nếu muốn rời hẳn khỏi phòng chat đó (ngừng nhận tin nhắn nhóm tiếp theo).
+- **Gửi và nhận file**: Bấm biểu tượng ghim kẹp giấy hoặc **kéo-thả thẳng tệp vào khung chat**. Tiến độ hiển thị theo `%`. Người nhận chỉ cần bấm **`⬇ Tải xuống`** trên thẻ file hoặc mở trực tiếp thư mục `downloads/` (nếu trùng tên, hệ thống tự thêm `(1)`, `(2)`, ... để không ghi đè file cũ).
+- **Đổi trạng thái & Nhật ký Socket**: Bấm vào nhãn `online` dưới tên của bạn để chuyển sang `away`, hoặc bấm biểu tượng terminal (`>_`) để xem log UDP/TCP trực tiếp.
+- **Đổi cấu hình UDP / TCP trực tiếp**: Bấm biểu tượng bánh răng **`⚙`** ở góc trên bên trái để chỉnh lại cổng TCP, cổng UDP Broadcast hoặc địa chỉ Broadcast rồi bấm **Áp dụng & Kết nối lại** mà không cần tắt terminal (nếu nhập cổng đang bị chiếm, app tự giữ lại kết nối cũ an toàn).
+
+### Bước 2.4: Tắt chat (Thoát ứng dụng) và Khôi phục lịch sử khi mở lại
+
+- Ở cuối cột bên trái có nút **`⏻ Tắt chat (Thoát ứng dụng)`**.
+- Khi bấm nút này: **toàn bộ tiến trình ứng dụng sẽ tắt hẳn**, giải phóng hết cổng UDP/TCP và kết thúc chương trình (`gui.py` tự dừng).
+- **Điều gì xảy ra với lịch sử chat?**
+  - **Nếu người chat cùng bạn (hoặc các thành viên nhóm) VẪN ĐANG MỞ ứng dụng**: Khi bạn chạy lại `gui.py` từ cùng máy (cùng IP), hệ thống tự động nhận diện lại bạn và đẩy toàn bộ lịch sử chat 1-1 (cùng các nhóm bạn chưa rời) từ RAM của người kia về cho bạn.
+  - **Nếu TẤT CẢ mọi người cùng tắt ứng dụng**: Vì hệ thống không dùng cơ sở dữ liệu, mọi lịch sử chat trong RAM sẽ mất hết; riêng các tệp đã gửi/nhận vẫn còn nguyên trong thư mục `downloads/`.
+
+---
+
+## 3. Ba kịch bản chạy thử cho nhóm
+
+### Kịch bản A: Nhiều máy thật trong cùng Wi-Fi / Hotspot (Khuyên dùng khi thuyết trình)
+
+Mỗi thành viên chạy đúng lệnh giống nhau trên máy của mình (chỉ khác `--name`):
+
+```powershell
+# Máy 1 (Windows)
 .\.venv\Scripts\python.exe gui.py --name Quan
-.\.venv\Scripts\python.exe lanchat.py --name Quan --gui
-~~~
 
-~~~bash
-# Linux (bash) - riêng gui.py có thể chạy thẳng bằng python3 nếu không cần .venv
-./.venv/bin/python gui.py
+# Máy 2 (Windows)
+.\.venv\Scripts\python.exe gui.py --name Huy
+```
+
+```bash
+# Máy 3 (Linux / macOS)
 ./.venv/bin/python gui.py --name Minh
-./.venv/bin/python lanchat.py --name Minh --gui
-~~~
+```
 
-**Kết hợp nhiều cửa sổ trên cùng máy và nhiều máy trong cùng mạng LAN/Hotspot** (không cần thêm `--bcast` vì mặc định là `auto`):
+*(Mặc định mọi máy tự dùng TCP `5000`, UDP `9999`, `--bcast auto`.)*
 
-~~~powershell
-# Trên Máy 1 (Windows) - Cửa sổ 1
-.\.venv\Scripts\python.exe gui.py --name Long --port 5001 --downloads downloads-long
+### Kịch bản B: Test nhiều cửa sổ trên CÙNG 1 MÁY (Không cần máy thứ hai)
 
-# Trên Máy 1 (Windows) - Cửa sổ 2 (cùng máy nên cần khác --port)
-.\.venv\Scripts\python.exe gui.py --name Huy --port 5002 --downloads downloads-huy
-~~~
+Mở 2–3 cửa sổ terminal khác nhau trên cùng máy tính. **Mỗi cửa sổ phải khác `--port` TCP và `--downloads`, nhưng dùng chung `--udp-port 9999` và `--bcast 127.255.255.255`:**
 
-~~~bash
-# Trên Máy 2 (Linux) - khác IP nên có thể dùng lại --port 5000 hoặc 5001
-./.venv/bin/python gui.py --name Minh --port 5001 --downloads downloads-minh
-~~~
+```powershell
+# Cửa sổ 1
+.\.venv\Scripts\python.exe gui.py --name An --port 5001 --bcast 127.255.255.255 --downloads downloads-an
 
-### 2. Giao diện Console (CLI)
+# Cửa sổ 2
+.\.venv\Scripts\python.exe gui.py --name Binh --port 5002 --bcast 127.255.255.255 --downloads downloads-binh
 
-**Chạy trên 2 máy cùng mạng LAN/Hotspot:**
+# Cửa sổ 3
+.\.venv\Scripts\python.exe gui.py --name Chi --port 5003 --bcast 127.255.255.255 --downloads downloads-chi
+```
 
-~~~powershell
-# Máy Windows
+### Kịch bản C: Kết hợp nhiều cửa sổ trên 1 máy + nhiều máy khác nhau
+
+Trên Máy 1 mở 2 cửa sổ dùng chung `--bcast auto` nhưng khác cổng TCP (`5001`, `5002`); Máy 2 dùng `--bcast auto` (cổng `5000` hoặc `5001`). Cả 3 người đều thấy nhau bình thường, và khi 1 người tắt mở lại vẫn khôi phục đúng lịch sử của cửa sổ đó mà không làm lẫn sang cửa sổ đang mở song song.
+
+---
+
+## 4. Hướng dẫn sử dụng Console CLI
+
+Nếu thích dùng giao diện dòng lệnh (`prompt_toolkit`), chạy:
+
+```powershell
+# Windows
 .\.venv\Scripts\python.exe lanchat.py --name Quan
-~~~
+```
 
-~~~bash
-# Máy Linux
+```bash
+# Linux / macOS
 ./.venv/bin/python lanchat.py --name Minh
-~~~
+```
 
-**Chạy nhiều cửa sổ trên cùng 1 máy** (mỗi cửa sổ dùng `--port` TCP khác nhau và chung `--udp-port`; trên Linux thay `.\.venv\Scripts\python.exe` bằng `./.venv/bin/python`):
+*(Có thể thêm `--gui` vào `lanchat.py --name Quan --gui` để mở Web GUI.)*
 
-~~~powershell
-# Terminal 1
-.\.venv\Scripts\python.exe lanchat.py --name Quan --port 5001 --downloads downloads-quan
-# Terminal 2
-.\.venv\Scripts\python.exe lanchat.py --name Minh --port 5002 --downloads downloads-minh
-# Terminal 3 (thử tin chưa đọc / chat nhóm / thêm lại thành viên)
-.\.venv\Scripts\python.exe lanchat.py --name Huy --port 5003 --downloads downloads-huy
-~~~
-
-**Các lệnh trong Console CLI:**
+**Các lệnh chính trong Console CLI:**
 
 | Lệnh | Tác dụng |
 |---|---|
-| `/list` | Xem danh sách peer online, trạng thái và số tin chưa đọc |
-| `/chat <tên hoặc số>` | Mở hoặc chuyển cuộc chat 1-1 (ví dụ `/chat Minh` hoặc `/chat 1`) |
+| `/list` | Xem danh sách peer đang online, trạng thái và số tin chưa đọc |
+| `/chat <tên hoặc số>` | Mở cuộc trò chuyện 1-1 (ví dụ `/chat Minh` hoặc `/chat 1`) |
 | `/groups` | Xem danh sách nhóm và số tin chưa đọc |
-| `/group create <tên> <peer1> [...]` | Tạo nhóm chat mới với các peer online (ví dụ `/group create "Nhóm 1" Minh Huy`) |
+| `/group create <tên> <peer1> [...]` | Tạo nhóm mới (ví dụ `/group create "Nhom Do An" Minh Huy`) |
 | `/group open <tên hoặc số>` | Mở hoặc chuyển sang nhóm chat |
-| `/group add <peer>` | Thêm (hoặc thêm lại) peer đang online vào nhóm đang mở và đồng bộ lịch sử nhóm |
+| `/group add <peer>` | Thêm người mới hoặc thêm lại người cũ vào nhóm đang mở |
 | `/group leave` | Rời hẳn nhóm đang mở |
-| `<nội dung văn bản>` | Gửi một dòng tin nhắn tới peer hoặc nhóm đang mở |
-| `/status <online\|away>` | Đổi trạng thái và phát thông báo qua UDP |
-| `/send <đường dẫn>` | Gửi file qua kết nối TCP riêng (ví dụ `/send ".\tai-lieu.pdf"`) |
-| `/leave` | Đóng khung chat hiện tại |
-| `/help` | Xem hướng dẫn lệnh |
-| `/quit` | Thoát ứng dụng |
+| `<nội dung tin nhắn>` | Gửi tin nhắn tới người hoặc nhóm đang mở |
+| `/send <đường dẫn file>` | Gửi tệp qua kết nối TCP riêng (ví dụ `/send ".\bao_cao.pdf"`) |
+| `/status <online\|away>` | Đổi trạng thái hiển thị |
+| `/help` | Xem lại danh sách lệnh |
+| `/quit` | Tắt ứng dụng (thoát tiến trình) |
 
-File nhận được mặc định lưu vào thư mục `downloads/` (hoặc thư mục truyền qua `--downloads`). Nếu tên file bị trùng, hệ thống tự thêm hậu tố `(1)`, `(2)`, ... để giữ nguyên file cũ.
-
-### 3. Tham số dòng lệnh
+**Các tham số dòng lệnh dùng chung:**
 
 | Tham số | Mặc định | Ý nghĩa |
 |---|---|---|
-| `--name` | *(bắt buộc ở CLI; tùy chọn ở GUI)* | Tên hiển thị (1–40 ký tự hiển thị được) |
-| `--port` | `5000` | Cổng TCP lắng nghe kết nối chat và nhận file |
-| `--udp-port` | `9999` | Cổng UDP dùng chung để tìm peer |
-| `--bcast` | `auto` | Địa chỉ IPv4 broadcast, hoặc `auto` để tự dò theo card mạng đang dùng |
+| `--name` | *(bắt buộc ở CLI; tùy chọn ở GUI)* | Tên hiển thị (1–40 ký tự) |
+| `--port` | `5000` | Cổng TCP lắng nghe chat và nhận file |
+| `--udp-port` | `9999` | Cổng UDP Broadcast tìm bạn chat |
+| `--bcast` | `auto` | Địa chỉ UDP Broadcast (`auto`, `192.168.1.255`, `127.255.255.255`, ...) |
 | `--downloads` | `downloads` | Thư mục lưu tệp nhận được |
-| `--gui` | `False` | *(Chỉ ở `lanchat.py`)* Khởi chạy giao diện web thay vì console |
-| `--ui-port` | `0` | Cổng HTTP cục bộ cho giao diện web (`0` = tự chọn cổng trống) |
-| `--no-open` | `False` | *(Chỉ ở `gui.py`)* Không tự mở tab trình duyệt khi khởi động |
+| `--ui-port` | `0` | *(Chỉ ở `gui.py` / `--gui`)* Cổng HTTP web cục bộ (`0` = tự chọn) |
+| `--no-open` | `False` | *(Chỉ ở `gui.py`)* Không tự mở trình duyệt lúc khởi động |
 
-## Lưu ý kiến trúc (RAM-only & Đồng bộ lịch sử)
+---
 
-- Ứng dụng **không sử dụng cơ sở dữ liệu** hay lưu nhật ký tin nhắn ra ổ đĩa: toàn bộ lịch sử 1-1 và nhóm được giữ trong RAM (`LanChat._history`, tối đa `500` mục mỗi hội thoại).
-- Miễn là **ít nhất một peer còn hoạt động**, lịch sử 1-1 (theo IP) và lịch sử nhóm vẫn được giữ lại và tự động đồng bộ cho peer khởi động lại hoặc thành viên mới/quay lại nhóm. Khi **tất cả** các peer cùng tắt, lịch sử chat trong RAM sẽ kết thúc theo phiên, trong khi các tệp đã truyền vẫn được lưu bền vững trong thư mục `downloads/`.
+## 5. Xử lý lỗi thường gặp
 
-## Khắc phục sự cố thường gặp (Troubleshooting)
+1. **Hai máy cùng Wi-Fi nhưng không thấy nhau trong cột "Mọi người":**
+   - Kiểm tra xem 2 máy có nhập **cùng Cổng UDP Broadcast** (mặc định `9999`) và **cùng mạng con** không (không dùng `127.255.255.255` khi chat khác máy).
+   - Chạy `ping <IP-máy-kia>`. Nếu `Request timed out`, mạng Wi-Fi đó đang bật cô lập thiết bị → chuyển cả nhóm sang **Mobile Hotspot** hoặc Wi-Fi riêng.
+   - Kiểm tra Windows Firewall / `ufw` đã cho phép `python.exe` nhận UDP `9999` và TCP `5000` chưa.
+2. **Báo lỗi `Address already in use` / không mở được cổng TCP:**
+   - Trên cùng 1 máy đang có cửa sổ khác (hoặc ứng dụng khác) dùng cổng TCP `5000`. Hãy đổi **Cổng TCP** sang `5001`, `5002`, ... (nhưng **giữ nguyên Cổng UDP `9999`**).
+3. **Bấm Tắt chat rồi mở lại không thấy tin nhắn cũ:**
+   - Chỉ khôi phục được nếu **người bạn đã chat cùng vẫn đang mở ứng dụng** trên cùng mạng LAN (vì lịch sử nằm trong RAM, không lưu file lịch sử chat). Nếu cả hai cùng tắt hết thì phiên mới bắt đầu trắng, còn file đã tải vẫn nằm trong `downloads/`.
+4. **Đổi mạng Wi-Fi giữa chừng hoặc máy ảo VPN làm kẹt Broadcast:**
+   - Bấm **`⚙`** trên Web GUI → chọn `auto` (hoặc chọn đúng địa chỉ broadcast của card Wi-Fi đang dùng) → bấm **Áp dụng & Kết nối lại**.
 
-1. **Hai máy cùng Wi-Fi nhưng không thấy nhau (hoặc Wireshark không bắt được UDP từ máy kia):**
-   - **Wi-Fi trường học / công cộng bật Client Isolation hoặc chặn Broadcast**: Thử `ping <IP_máy_kia>` trên terminal; nếu `Request timed out`, Access Point đang cô lập thiết bị. Hãy chuyển cả 2 máy sang dùng **Mobile Hotspot** từ điện thoại hoặc dùng router Wi-Fi riêng.
-   - **Windows Firewall chặn kết nối đến**: Nếu mạng đang ở profile `Public`, Windows Firewall có thể chặn Inbound UDP `9999` và TCP `5000+` tới `python.exe`. Hãy chuyển kết nối Wi-Fi sang **Private** hoặc mở Inbound rule cho `python.exe` trên cả 2 máy.
-   - **Linux Firewall (`ufw`) chặn kết nối đến**: Nếu bật `ufw`, mở cổng UDP `9999` và dải TCP đang dùng:
-     ```bash
-     sudo ufw allow 9999/udp
-     sudo ufw allow 5000:5010/tcp
-     ```
-2. **Dùng nhầm `--bcast 127.255.255.255` khi muốn kết nối máy khác:**
-   - `127.255.255.255` là địa chỉ **loopback**, gói tin chỉ đi vòng trong nội bộ 1 máy và không ra card Wi-Fi/Ethernet. Hãy bỏ cờ `--bcast` để dùng mặc định `auto`. Chỉ dùng `--bcast 127.255.255.255` khi muốn thử nghiệm kín hoàn toàn trên 1 máy.
-3. **Lỗi mở cổng hoặc không nhận được tin trên cùng máy:**
-   - Khi mở nhiều cửa sổ trên cùng 1 máy, mỗi cửa sổ **phải dùng `--port` TCP khác nhau** (ví dụ `5001`, `5002`) nhưng **phải dùng chung `--udp-port`** (mặc định `9999`).
+---
 
-## Tài liệu và Báo cáo
+## 6. Cấu trúc mã nguồn & Tài liệu chi tiết
 
-- [Giải thích cách hệ thống hoạt động](giai_thich_he_thong.md)
-- [Báo cáo dự án (PDF)](bao_cao.pdf)
-- [Mã nguồn báo cáo LaTeX](bao_cao.tex)
-
-Biên dịch lại báo cáo trong thư mục dự án bằng `tectonic bao_cao.tex` hoặc `xelatex bao_cao.tex`.
+| Tệp / Thư mục | Vai trò |
+|---|---|
+| `peer.py` | Lõi P2P (`LanChat`): tự dò subnet, UDP discovery, khớp định danh theo IP, chat 1-1/nhóm, chia lô `HISTORY_SYNC`, truyền file TCP riêng |
+| `protocol.py` | Đóng gói frame TCP 4 byte (`MAX_FRAME = 64 KiB`), mã hóa/giải mã gói `HELLO`, kiểm tra hợp lệ dữ liệu |
+| `gui.py` | Máy chủ HTTP + SSE cục bộ (`127.0.0.1`), hỗ trợ đổi cấu hình mạng trực tiếp và tắt tiến trình qua nút **Tắt chat** |
+| `ui.html` | Giao diện web cục bộ đáp ứng đa kích thước màn hình |
+| `lanchat.py` | Giao diện dòng lệnh CLI (`prompt_toolkit`) |
+| `giai_thich_he_thong.md` | Tài liệu giải thích chi tiết từng hàm, thuật toán và các câu hỏi mạng chuyên sâu (TCP port, UDP port, `127.255.255.255` vs `255.255.255.255`, ...) |
+| `bao_cao.tex` / `bao_cao.pdf` | Báo cáo đồ án (LaTeX & PDF) |
+| `graphify-out/` | Bản đồ tri thức cấu trúc mã nguồn (`graph.html`, `graph.json`, `GRAPH_REPORT.md`) |

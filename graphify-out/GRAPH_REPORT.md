@@ -1,35 +1,41 @@
 # Graph Report - LAN_CHAT  (2026-11-29)
 
 ## Corpus Check
-- Corpus is ~16,230 words - fits in a single context window. You may not need a graph.
+- Corpus is ~20,225 words - fits in a single context window. You may not need a graph.
 
 ## Summary
-- 231 nodes · 543 edges · 12 communities (6 shown, 6 thin omitted)
-- Extraction: 96% EXTRACTED · 4% INFERRED · 0% AMBIGUOUS · INFERRED: 23 edges (avg confidence: 0.89)
+- 261 nodes · 597 edges · 15 communities (10 shown, 5 thin omitted)
+- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 29 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Community Hubs (Navigation)
-- CLI Entry & Commands
+- LanChat Core & Discovery
+- Broadcast & Stdlib Modules
+- Project Report & Architecture
+- TCP Framing & History Sync
 - Web UI Frontend (ui.html)
-- Subnet Broadcast Detection
-- Architecture & Docs
-- Protocol Framing & Validation
-- LanChat Core & Sessions
-- Protocol Framing & Validation
-- HTTP Request Handlers
-- Module Cluster 11
+- Console CLI & Entrypoints
+- GuiBridge State & Lifecycle
+- HTTP & SSE Request Handlers
+- Protocol Guardrails & Matching
+- P2P Architecture & File Transfer
+- Multi-Window Port Allocation
+- UDP Broadcast Addressing
+- Thread Safety & Lock Discipline
+- Console CLI Commands
+- External CLI Dependency
 
 ## God Nodes (most connected - your core abstractions)
 1. `LanChat` - 72 edges
 2. `ProtocolError` - 19 edges
-3. `GuiBridge` - 13 edges
-4. `run_gui()` - 10 edges
-5. `detect_broadcast_address()` - 10 edges
-6. `README.md Project Overview & Guide` - 10 edges
-7. `main()` - 9 edges
-8. `parse_broadcast_arg()` - 9 edges
-9. `peer_id()` - 9 edges
-10. `safe_display()` - 9 edges
+3. `GuiBridge` - 14 edges
+4. `LAN Chat & File Sharing Assignment Brief` - 11 edges
+5. `run_gui()` - 10 edges
+6. `detect_broadcast_address()` - 10 edges
+7. `renderSnapshot()` - 10 edges
+8. `main()` - 9 edges
+9. `parse_broadcast_arg()` - 9 edges
+10. `peer_id()` - 9 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `GuiBridge` --uses--> `LanChat`  [INFERRED]
@@ -46,51 +52,71 @@
 ## Import Cycles
 - None detected.
 
-## Communities (12 total, 6 thin omitted)
+## Hyperedges (group relationships)
+- **RAM-Only Peer Reconnect & History Recovery Flow** — agents_ram_only_state, giai_thich_he_thong_smart_ip_reconnect_matching, giai_thich_he_thong_chunked_history_sync, giai_thich_he_thong_group_chat_lifecycle [EXTRACTED 1.00]
+- **Web GUI SSE State-to-DOM Render Pipeline** — ui_sse_bootstrap, ui_rendersnapshot, ui_renderall, ui_rendersidebar, ui_renderactivechat, ui_renderlogs [EXTRACTED 1.00]
 
-### Community 0 - "CLI Entry & Commands"
-Cohesion: 0.07
-Nodes (13): _broadcast_address(), GuiBridge, GuiServer, main(), _port_number(), _QuietThreadingHTTPServer, run_gui(), _broadcast_address() (+5 more)
+## Communities (15 total, 5 thin omitted)
 
-### Community 1 - "Web UI Frontend (ui.html)"
+### Community 0 - "LanChat Core & Discovery"
+Cohesion: 0.11
+Nodes (3): LanChat, Peer, safe_display()
+
+### Community 1 - "Broadcast & Stdlib Modules"
 Cohesion: 0.08
-Nodes (28): detect_broadcast_address() Auto-Detection, Dedicated TCP File Transfer (_send_file, CHUNK_SIZE=64 KiB), Group Chat & Membership Sync (GROUP_SYNC/GROUP_MSG/GROUP_LEAVE), GuiServer Local HTTP & SSE (/api/events), UDP HELLO Presence Protocol, Chunked TCP HISTORY_SYNC Protocol (<=56 KiB), Peer Expiry (_expire_peers, PEER_TIMEOUT=10s), Smart Same-IP Peer Matching (_find_stale_peer_ids_locked) (+20 more)
+Nodes (8): detect_broadcast_address(), Group, _is_usable_lan_ip(), parse_broadcast_arg(), _posix_ipv4_interfaces(), _primary_local_ipv4(), select_broadcast_address(), _windows_ipv4_interfaces()
 
-### Community 2 - "Subnet Broadcast Detection"
-Cohesion: 0.12
-Nodes (8): detect_broadcast_address(), _is_usable_lan_ip(), parse_broadcast_arg(), Peer, _posix_ipv4_interfaces(), _primary_local_ipv4(), select_broadcast_address(), _windows_ipv4_interfaces()
+### Community 2 - "Project Report & Architecture"
+Cohesion: 0.08
+Nodes (19): gui.py (HTTP + SSE Server at 127.0.0.1), lanchat.py (prompt_toolkit CLI & --gui), peer.py (LanChat), Báo cáo đồ án LAN Chat và Chia sẻ File, TCP Chat & History Sync Channel (--port 5000), UDP Presence Channel (--udp-port 9999), ui.html (Web GUI), LAN Chat & File Sharing Assignment Brief (+11 more)
 
-### Community 3 - "Architecture & Docs"
-Cohesion: 0.09
-Nodes (20): AGENTS.md Coding Agent Guidance, Global Skills Workflow, P2P IPv4 LAN Chat Architecture, Multi-Window Local Testing on 127.0.0.1, LanChat Thread Safety Model (_lock, _send_locks, _output_lock), 1-1 TCP Chat Handshake (CHAT/WELCOME/MSG), System Architecture Explanation (giai_thich_he_thong.md), LanChat Core Class (peer.py) (+12 more)
-
-### Community 4 - "Protocol Framing & Validation"
-Cohesion: 0.19
+### Community 3 - "TCP Framing & History Sync"
+Cohesion: 0.16
 Nodes (13): decode_object(), decode_presence(), _display_name(), encode_presence(), group_id(), group_name(), peer_id(), peer_name() (+5 more)
 
-### Community 8 - "HTTP Request Handlers"
-Cohesion: 0.38
-Nodes (8): do_GET(), do_POST(), _handle_download(), _handle_send_file(), _handle_sse(), _read_json(), _require_app(), _send_json()
+### Community 4 - "Web UI Frontend (ui.html)"
+Cohesion: 0.13
+Nodes (25): GuiBridge SSE Pub/Sub, Reconfig Rollback & Clean Shutdown, LAN Network & Firewall Requirements, Web GUI Connection & Usage Workflow, api(), closeModal(), detectUnread(), el(), leaveGroup() (+17 more)
+
+### Community 5 - "Console CLI & Entrypoints"
+Cohesion: 0.20
+Nodes (9): _broadcast_address(), main(), _port_number(), _broadcast_address(), _handle_group_command(), handle_line(), main(), port_number() (+1 more)
+
+### Community 6 - "GuiBridge State & Lifecycle"
+Cohesion: 0.16
+Nodes (3): GuiBridge, GuiServer, run_gui()
+
+### Community 7 - "HTTP & SSE Request Handlers"
+Cohesion: 0.26
+Nodes (9): do_GET(), do_POST(), _handle_download(), _handle_send_file(), _handle_sse(), _read_json(), _require_app(), _send_json() (+1 more)
+
+### Community 8 - "Protocol Guardrails & Matching"
+Cohesion: 0.33
+Nodes (4): Chunked HISTORY_SYNC & Deduplication Merge, Group Chat Lifecycle (Sync, Dedup, Leave, Re-add Replay), 4-Byte Length-Prefixed Framing & Boundary Validation, Smart Same-IP Reconnect Identity Matching
+
+### Community 9 - "P2P Architecture & File Transfer"
+Cohesion: 0.29
+Nodes (4): LAN Chat P2P Architecture, Protocol Message Catalog (HELLO, CHAT, MSG, GROUP_*, HISTORY_SYNC, FILE), Three-Tier P2P Architecture (UI, LanChat Core, Protocol), LAN Chat User Guide & Feature Overview
 
 ## Knowledge Gaps
-- **16 isolated node(s):** `LanChat Thread Safety Model (_lock, _send_locks, _output_lock)`, `Multi-Window Local Testing on 127.0.0.1`, `Global Skills Workflow`, `Group Chat Lifecycle & History Replay`, `Dedicated TCP File Transfer (.part & Auto-Rename)` (+11 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 59 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **6 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **21 isolated node(s):** `prompt_toolkit>=3.0.43,<4`, `LanChat Thread Safety & Lock Discipline`, `LAN Chat User Guide & Feature Overview`, `LAN Network & Firewall Requirements`, `Group Testing Scenarios (Multi-Host, Multi-Window, Hybrid)` (+16 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 68 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **5 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `LanChat` connect `LanChat Core & Sessions` to `CLI Entry & Commands`, `Subnet Broadcast Detection`, `Protocol Framing & Validation`, `Protocol Framing & Validation`, `Module Cluster 7`, `Module Cluster 9`, `Module Cluster 10`?**
-  _High betweenness centrality (0.323) - this node is a cross-community bridge._
+- **Why does `LanChat` connect `LanChat Core & Discovery` to `Broadcast & Stdlib Modules`, `TCP Framing & History Sync`, `Console CLI & Entrypoints`, `GuiBridge State & Lifecycle`?**
+  _High betweenness centrality (0.287) - this node is a cross-community bridge._
 - **Are the 2 inferred relationships involving `LanChat` (e.g. with `GuiBridge` and `GuiServer`) actually correct?**
   _`LanChat` has 2 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `LanChat Thread Safety Model (_lock, _send_locks, _output_lock)`, `Multi-Window Local Testing on 127.0.0.1`, `Global Skills Workflow` to the rest of the system?**
-  _16 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `CLI Entry & Commands` be split into smaller, more focused modules?**
-  _Cohesion score 0.06802721088435375 - nodes in this community are weakly interconnected._
-- **Why does `GuiServer` connect `CLI Entry & Commands` to `HTTP Request Handlers`, `LanChat Core & Sessions`?**
-  _High betweenness centrality (0.059) - this node is a cross-community bridge._
+- **What connects `prompt_toolkit>=3.0.43,<4`, `LanChat Thread Safety & Lock Discipline`, `LAN Chat User Guide & Feature Overview` to the rest of the system?**
+  _21 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Should `LanChat Core & Discovery` be split into smaller, more focused modules?**
+  _Cohesion score 0.10779220779220779 - nodes in this community are weakly interconnected._
+- **Why does `UDP Broadcast Auto-Detection & HELLO Discovery` connect `Project Report & Architecture` to `TCP Framing & History Sync`?**
+  _High betweenness centrality (0.133) - this node is a cross-community bridge._
 - **Are the 4 inferred relationships involving `run_gui()` (e.g. with `.close()` and `.start_app()`) actually correct?**
   _`run_gui()` has 4 INFERRED edges - model-reasoned connections that need verification._
-- **Should `Web UI Frontend (ui.html)` be split into smaller, more focused modules?**
-  _Cohesion score 0.08275862068965517 - nodes in this community are weakly interconnected._
+- **Should `Broadcast & Stdlib Modules` be split into smaller, more focused modules?**
+  _Cohesion score 0.08097165991902834 - nodes in this community are weakly interconnected._
