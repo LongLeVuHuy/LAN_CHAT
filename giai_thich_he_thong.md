@@ -57,7 +57,7 @@ Khi chọn một peer đang online, `_ensure_chat_connection()` thiết lập k�
 - **Nhắn tin nhóm (`send_group_message`)**: Gửi `GROUP_MSG` (kèm `msg_id` duy nhất để chống lặp qua `_seen_group_msgs`) trực tiếp tới từng thành viên trong `group.members`.
 - **Rời nhóm (`leave_group`)**: Xóa nhóm khỏi `self._groups` của người rời và gửi `GROUP_LEAVE` tới các thành viên còn lại để xóa `identity` khỏi `group.members`. Nếu một thành viên nào đó lỡ bỏ sót `GROUP_LEAVE` và tiếp tục gửi `GROUP_MSG`, bên đã rời sẽ từ chối dựng lại nhóm và gửi ngược `GROUP_LEAVE` để làm sạch danh sách thành viên.
 - **Thêm thành viên mới hoặc thêm lại người đã rời (`add_group_member`)**:
-  1. Cập nhật `group.members` và gửi `GROUP_SYNC` (`replace_members=True`) cho thành viên mới/quay lại trước, rồi gửi tới các thành viên hiện có (các thành viên hiện có nhận biết thành viên vừa thêm qua phần chênh lệch thành viên và ghi thông báo hệ thống tương ứng).
+  1. Cập nhật `group.members` và gửi `GROUP_SYNC` (đồng bộ lại danh sách thành viên hiện tại) cho thành viên mới/quay lại trước, rồi gửi tới các thành viên hiện có (các thành viên hiện có nhận biết thành viên vừa thêm qua phần chênh lệch thành viên và ghi thông báo hệ thống tương ứng).
   2. Gửi tiếp các lô `HISTORY_SYNC` (`scope="group"`) chứa toàn bộ lịch sử tin nhắn trước đó của nhóm cho thành viên vừa vào/quay lại.
   3. Bên nhận (`_handle_history_sync`) ghép dữ liệu đồng bộ với lịch sử cục bộ theo `id` (chống trùng lặp), giữ lại `saved_name` nếu là file đã tải ở máy mình và sắp xếp lại theo dấu thời gian `ts` để mọi thông báo hệ thống và tin nhắn hiện đúng trình tự.
 

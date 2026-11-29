@@ -7,7 +7,7 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.patch_stdout import patch_stdout
 
 import protocol
-from peer import AUTO_BROADCAST, LanChat, parse_broadcast_arg
+from peer import AUTO_BROADCAST, LanChat, parse_broadcast_arg, parse_port_arg
 
 HELP = """Lệnh trong LAN Chat
   /list                              Xem peer online và số tin chưa đọc
@@ -86,12 +86,9 @@ def handle_line(app, line):
 
 def port_number(value):
     try:
-        port = int(value)
+        return parse_port_arg(value)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError("cổng phải là số nguyên") from exc
-    if not 1 <= port <= 65535:
-        raise argparse.ArgumentTypeError("cổng phải nằm trong khoảng 1–65535")
-    return port
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def _broadcast_address(value):

@@ -16,38 +16,37 @@ class ProtocolError(ValueError):
     """The received bytes do not describe a valid LAN Chat message."""
 
 
-def peer_id(value):
+def _uuid_hex(value, error_msg):
     if isinstance(value, str):
         try:
             if uuid.UUID(value).hex == value:
                 return value
         except ValueError:
             pass
-    raise ProtocolError("Mã peer không hợp lệ")
+    raise ProtocolError(error_msg)
+
+
+def _display_name(value, error_msg):
+    if isinstance(value, str) and value.strip() == value and 1 <= len(value) <= 40:
+        if value.isprintable():
+            return value
+    raise ProtocolError(error_msg)
+
+
+def peer_id(value):
+    return _uuid_hex(value, "Mã peer không hợp lệ")
 
 
 def peer_name(value):
-    if isinstance(value, str) and value.strip() == value and 1 <= len(value) <= 40:
-        if value.isprintable():
-            return value
-    raise ProtocolError("Tên peer phải có 1–40 ký tự hiển thị được")
+    return _display_name(value, "Tên peer phải có 1–40 ký tự hiển thị được")
 
 
 def group_id(value):
-    if isinstance(value, str):
-        try:
-            if uuid.UUID(value).hex == value:
-                return value
-        except ValueError:
-            pass
-    raise ProtocolError("Mã nhóm không hợp lệ")
+    return _uuid_hex(value, "Mã nhóm không hợp lệ")
 
 
 def group_name(value):
-    if isinstance(value, str) and value.strip() == value and 1 <= len(value) <= 40:
-        if value.isprintable():
-            return value
-    raise ProtocolError("Tên nhóm phải có 1–40 ký tự hiển thị được")
+    return _display_name(value, "Tên nhóm phải có 1–40 ký tự hiển thị được")
 
 
 def encode_presence(identity, name, port, status):

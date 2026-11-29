@@ -175,6 +175,17 @@ def parse_broadcast_arg(value):
     return str(ipaddress.IPv4Address(text))
 
 
+def parse_port_arg(value):
+    """Validate a TCP/UDP port integer in range 1..65535."""
+    try:
+        port = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("cổng phải là số nguyên") from exc
+    if not 1 <= port <= 65535:
+        raise ValueError("cổng phải nằm trong khoảng 1–65535")
+    return port
+
+
 @dataclass(frozen=True)
 class Peer:
     identity: str
@@ -289,6 +300,17 @@ class LanChat:
             items.append(item)
             if len(items) > MAX_HISTORY:
                 del items[:-MAX_HISTORY]
+
+    def _record_system(self, key, sender_id, sender_name, text, *, outgoing=False):
+        self._record_history(key, {
+            "id": uuid.uuid4().hex,
+            "kind": "system",
+            "sender_id": sender_id,
+            "sender_name": sender_name,
+            "text": text,
+            "time": self._now_str(),
+            "outgoing": outgoing,
+        })
 
     def _start_worker(self, target, *args):
         def run():
@@ -608,8 +630,14 @@ class LanChat:
             if first is None:
                 return
             identity, name = self._read_identity(first)
+            try:
+                peer_ip = sock.getpeername()[0]
+            except OSError:
+                peer_ip = None
             with self._lock:
                 self._known_names[identity] = name
+                if peer_ip:
+                    self._peer_endpoints.setdefault(identity, (peer_ip, 0))
             kind = first.get("type")
             if kind == "CHAT":
                 self._send_frame(sock, self._identity_frame("WELCOME", identity))
@@ -715,7 +743,7 @@ class LanChat:
                         pass
         return gid, gname, members, names
 
-    def _upsert_group_from_frame(self, gid, gname, members, names, sender_id, sender_name, replace_members=False):
+    def _upsert_group_from_frame(self, gid, gname, members, names, sender_id, sender_name):
         joined_new = False
         added_names = []
         with self._lock:
@@ -734,22 +762,18 @@ class LanChat:
             else:
                 prev_members = set(group.members)
                 group.name = gname
-                if replace_members:
-                    group.members = members
-                else:
-                    group.members.update(members)
+                group.members = members
                 group.member_names.update(names)
                 group.member_names[sender_id] = sender_name
                 group.member_names[self.identity] = self.name
                 for mid in list(group.members):
                     if mid in self._known_names:
                         group.member_names[mid] = self._known_names[mid]
-                if replace_members:
-                    added_names = [
-                        group.member_names.get(mid, mid[:8])
-                        for mid in sorted(group.members - prev_members)
-                        if mid != self.identity
-                    ]
+                added_names = [
+                    group.member_names.get(mid, mid[:8])
+                    for mid in sorted(group.members - prev_members)
+                    if mid != self.identity
+                ]
         return group, joined_new, added_names
 
     def _serialize_history_item(self, item):
@@ -795,17 +819,21 @@ class LanChat:
         base = {"type": "HISTORY_SYNC", "scope": scope, "sync_id": sync_id, "part": 999, "total": 999}
         if group_id is not None:
             base["group_id"] = group_id
+        base_bytes = len(json.dumps(dict(base, items=[]), ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         batches = []
         current = []
+        current_bytes = 0
         limit = 56 * 1024
         for raw in items:
             wire = self._fit_sync_item(self._serialize_history_item(raw), base)
-            candidate_len = len(json.dumps(dict(base, items=current + [wire]), ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-            if current and candidate_len > limit:
+            item_bytes = len(json.dumps(wire, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            if current and base_bytes + current_bytes + item_bytes + 1 > limit:
                 batches.append(current)
                 current = [wire]
+                current_bytes = item_bytes + 1
             else:
                 current.append(wire)
+                current_bytes += item_bytes + 1
         if current:
             batches.append(current)
 
@@ -971,9 +999,12 @@ class LanChat:
                 if kind == "MSG":
                     if not isinstance(record.get("text"), str):
                         raise protocol.ProtocolError("Frame chat không hợp lệ")
+                    msg_id = record.get("msg_id")
+                    if msg_id is not None and (not isinstance(msg_id, str) or not 1 <= len(msg_id) <= 64):
+                        raise protocol.ProtocolError("Mã tin chat không hợp lệ")
                     message = protocol.safe_display(record["text"])
                     self._record_history(("peer", identity), {
-                        "id": uuid.uuid4().hex,
+                        "id": msg_id or uuid.uuid4().hex,
                         "kind": "text",
                         "sender_id": identity,
                         "sender_name": name,
@@ -998,31 +1029,15 @@ class LanChat:
                 elif kind == "GROUP_SYNC":
                     gid, gname, members, names = self._validate_group_meta(record)
                     group, joined_new, added_names = self._upsert_group_from_frame(
-                        gid, gname, members, names, identity, name, replace_members=True,
+                        gid, gname, members, names, identity, name,
                     )
                     if joined_new:
                         notice = f'{name} đã thêm bạn vào nhóm "{gname}" ({len(group.members)} thành viên).'
-                        self._record_history(("group", gid), {
-                            "id": uuid.uuid4().hex,
-                            "kind": "system",
-                            "sender_id": identity,
-                            "sender_name": name,
-                            "text": notice,
-                            "time": self._now_str(),
-                            "outgoing": False,
-                        })
+                        self._record_system(("group", gid), identity, name, notice)
                         self._say(f"[*] {notice}")
                     elif added_names:
                         notice = f'{name} đã thêm {", ".join(added_names)} vào nhóm "{gname}".'
-                        self._record_history(("group", gid), {
-                            "id": uuid.uuid4().hex,
-                            "kind": "system",
-                            "sender_id": identity,
-                            "sender_name": name,
-                            "text": notice,
-                            "time": self._now_str(),
-                            "outgoing": False,
-                        })
+                        self._record_system(("group", gid), identity, name, notice)
                         self._say(f"[*] {notice}")
                         self._emit("message", {"kind": "group", "id": gid})
                     self._emit("groups")
@@ -1087,15 +1102,7 @@ class LanChat:
                             group_name = group.name
                     if group_name is not None:
                         notice = f'{name} đã rời nhóm "{group_name}".'
-                        self._record_history(("group", gid), {
-                            "id": uuid.uuid4().hex,
-                            "kind": "system",
-                            "sender_id": identity,
-                            "sender_name": name,
-                            "text": notice,
-                            "time": self._now_str(),
-                            "outgoing": False,
-                        })
+                        self._record_system(("group", gid), identity, name, notice)
                         self._say(f"[*] {notice}")
                         self._emit("groups")
                 elif kind == "HISTORY_SYNC":
@@ -1197,15 +1204,7 @@ class LanChat:
                 failed.append(peer.name)
 
         notice = f'Đã tạo nhóm "{name}" ({len(group.members)} thành viên).'
-        self._record_history(("group", group.group_id), {
-            "id": uuid.uuid4().hex,
-            "kind": "system",
-            "sender_id": self.identity,
-            "sender_name": self.name,
-            "text": notice,
-            "time": self._now_str(),
-            "outgoing": True,
-        })
+        self._record_system(("group", group.group_id), self.identity, self.name, notice, outgoing=True)
         self._say(f"[*] {notice}")
         if failed:
             self._say(f"[!] Chưa đồng bộ nhóm tới: {', '.join(failed)}")
@@ -1301,15 +1300,7 @@ class LanChat:
             self._start_worker(self._sync_group_history_to_member, peer.identity, gid, history_snapshot)
 
         notice = f'Đã thêm {peer.name} vào nhóm "{gname}".'
-        self._record_history(("group", gid), {
-            "id": uuid.uuid4().hex,
-            "kind": "system",
-            "sender_id": self.identity,
-            "sender_name": self.name,
-            "text": notice,
-            "time": self._now_str(),
-            "outgoing": True,
-        })
+        self._record_system(("group", gid), self.identity, self.name, notice, outgoing=True)
         self._say(f"[*] {notice}")
         self._emit("groups")
 
@@ -1379,7 +1370,7 @@ class LanChat:
         with self._lock:
             active_group = self._active_group
             identity = self._active
-            connections = self._chats.get(identity)
+            connections = list(self._chats.get(identity, ()))
             peer = self._peers.get(identity)
         if active_group is not None:
             self.send_group_message(active_group, message)
@@ -1387,15 +1378,16 @@ class LanChat:
         if not connections:
             raise ValueError("Hãy chọn peer bằng /chat trước.")
         sock = connections[0]
+        msg_id = uuid.uuid4().hex
         try:
-            self._send_frame(sock, {"type": "MSG", "text": message})
+            self._send_frame(sock, {"type": "MSG", "msg_id": msg_id, "text": message})
         except OSError:
             self._detach_chat(identity, sock, peer.name if peer else None)
             self._close_socket(sock)
             raise
         safe_text = protocol.safe_display(message)
         self._record_history(("peer", identity), {
-            "id": uuid.uuid4().hex,
+            "id": msg_id,
             "kind": "text",
             "sender_id": self.identity,
             "sender_name": self.name,
@@ -1509,7 +1501,7 @@ class LanChat:
                        if cleanup_path else None)
         for peer in peers:
             started = self._start_worker(
-                self._send_file, peer, path, filename, group_id, cleanup_ref, False
+                self._send_file, peer, path, filename, group_id, cleanup_ref, False, transfer_id
             )
             if not started and cleanup_ref is not None:
                 self._release_cleanup(cleanup_ref)
@@ -1534,6 +1526,20 @@ class LanChat:
             return step
         return previous
 
+    def _put_transfer_locked(self, transfer_id, entry):
+        self._transfers[transfer_id] = entry
+        while len(self._transfers) > 100:
+            victim = next(
+                (tid for tid, t in self._transfers.items()
+                 if tid != transfer_id and t.get("status") in ("done", "error")),
+                None,
+            )
+            if victim is None:
+                victim = next((tid for tid in self._transfers if tid != transfer_id), None)
+            if victim is None:
+                break
+            self._transfers.pop(victim, None)
+
     def _update_transfer(self, transfer_id, **fields):
         with self._lock:
             entry = self._transfers.get(transfer_id)
@@ -1541,17 +1547,18 @@ class LanChat:
                 entry.update(fields)
         self._emit("transfer", {"id": transfer_id})
 
-    def _send_file(self, peer, path, display_name=None, group_id=None, cleanup_ref=None, record_in_history=True):
+    def _send_file(self, peer, path, display_name=None, group_id=None, cleanup_ref=None, record_in_history=True, file_id=None):
         raw_name = display_name or path.name
         label = f"Gửi {protocol.safe_display(raw_name)} cho {peer.name}"
         sock = None
         transfer_id = uuid.uuid4().hex
+        hist_id = file_id or transfer_id
         try:
             filename = self._file_name(raw_name)
             with path.open("rb") as source:
                 size = os.fstat(source.fileno()).st_size
                 with self._lock:
-                    self._transfers[transfer_id] = {
+                    self._put_transfer_locked(transfer_id, {
                         "id": transfer_id,
                         "direction": "send",
                         "peer_id": peer.identity,
@@ -1565,10 +1572,10 @@ class LanChat:
                         "saved_name": None,
                         "error": None,
                         "time": self._now_str(),
-                    }
+                    })
                 if record_in_history is not False and group_id is None:
                     self._record_history(("peer", peer.identity), {
-                        "id": transfer_id,
+                        "id": hist_id,
                         "kind": "file",
                         "sender_id": self.identity,
                         "sender_name": self.name,
@@ -1584,7 +1591,7 @@ class LanChat:
                 sock = self._connect(peer)
                 sock.settimeout(FILE_TIMEOUT)
                 record = self._identity_frame("FILE", peer.identity)
-                record.update(filename=filename, size=size)
+                record.update(filename=filename, size=size, msg_id=hist_id)
                 if group_id is not None:
                     record["group_id"] = group_id
                 protocol.send_frame(sock, record)
@@ -1651,12 +1658,16 @@ class LanChat:
         filename = self._file_name(record.get("filename"))
         raw_gid = record.get("group_id")
         group_id = protocol.group_id(raw_gid) if raw_gid is not None else None
+        msg_id = record.get("msg_id")
+        if msg_id is not None and (not isinstance(msg_id, str) or not 1 <= len(msg_id) <= 64):
+            raise protocol.ProtocolError("Mã tệp không hợp lệ")
         label = f"Nhận {filename} từ {name}"
         self.downloads.mkdir(parents=True, exist_ok=True)
         temporary = None
         transfer_id = uuid.uuid4().hex
+        hist_id = msg_id or transfer_id
         with self._lock:
-            self._transfers[transfer_id] = {
+            self._put_transfer_locked(transfer_id, {
                 "id": transfer_id,
                 "direction": "receive",
                 "peer_id": identity,
@@ -1670,11 +1681,11 @@ class LanChat:
                 "saved_name": None,
                 "error": None,
                 "time": self._now_str(),
-            }
+            })
             is_group_member = bool(group_id and group_id in self._groups)
         target_key = ("group", group_id) if is_group_member else ("peer", identity)
         self._record_history(target_key, {
-            "id": transfer_id,
+            "id": hist_id,
             "kind": "file",
             "sender_id": identity,
             "sender_name": name,
@@ -1708,7 +1719,7 @@ class LanChat:
             destination = self._publish_file(temporary, filename)
             with self._lock:
                 for item in self._history.get(target_key, ()):
-                    if item.get("id") == transfer_id:
+                    if item.get("id") == hist_id:
                         item["saved_name"] = destination.name
             self._update_transfer(transfer_id, done=size, percent=100, status="done", saved_name=destination.name)
             self._say(f"[*] {label} — 100% ({destination}).")

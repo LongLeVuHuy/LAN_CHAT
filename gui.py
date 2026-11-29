@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import protocol
-from peer import AUTO_BROADCAST, LanChat, detect_broadcast_address, parse_broadcast_arg
+from peer import AUTO_BROADCAST, LanChat, detect_broadcast_address, parse_broadcast_arg, parse_port_arg
 
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 UI_HTML_PATH = Path(__file__).with_name("ui.html")
@@ -402,12 +402,9 @@ def run_gui(*, name=None, port=5000, udp_port=9999, broadcast=AUTO_BROADCAST,
 
 def _port_number(value):
     try:
-        port = int(value)
+        return parse_port_arg(value)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError("cổng phải là số nguyên") from exc
-    if not 1 <= port <= 65535:
-        raise argparse.ArgumentTypeError("cổng phải nằm trong khoảng 1–65535")
-    return port
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def _broadcast_address(value):
