@@ -1,7 +1,6 @@
 """Local web GUI server (zero external dependencies) for LAN Chat."""
 
 import argparse
-import ipaddress
 import json
 import mimetypes
 import os

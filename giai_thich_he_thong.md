@@ -1,96 +1,95 @@
-# Cách LAN Chat hoạt động từ lúc mở app đến khi nhận file
+# Cách LAN Chat hoạt động từ lúc mở app đến khi đồng bộ lịch sử & nhận file
 
-Hãy hình dung bạn mở app với tên Quan, còn máy bên cạnh mở với tên Minh. Ban đầu hai chương trình chưa có địa chỉ của nhau. Sau vài giây, Quan thấy Minh trong danh sách, chọn Minh rồi nhắn tin. Tài liệu này lần theo hành trình đó và chỉ ra chỗ xử lý trong mã nguồn.
+Hãy hình dung bạn mở ứng dụng với tên **Quan**, còn máy bên cạnh mở với tên **Minh** (và thêm máy thứ ba tên **Huy**). Ban đầu hai chương trình chưa có địa chỉ của nhau. Chỉ sau vài giây, các máy tự tìm thấy nhau, nhắn tin 1-1, lập nhóm, thêm/rời thành viên, đồng bộ lại lịch sử chat trong RAM và truyền file song song. Tài liệu này lần theo từng bước xử lý trong mã nguồn.
 
 ## 1. Mỗi máy mở những socket nào?
 
-Mở `lanchat.py`. Hàm `main()` tạo một LanChat và gọi `start()` trong `peer.py`. Tại đây ứng dụng chuẩn bị hai socket:
+Điểm vào có thể là `lanchat.py` (Console CLI hoặc `--gui`) hoặc `gui.py` (Web GUI tại `127.0.0.1`). Cả hai đều khởi tạo lớp `LanChat` trong [`peer.py`](peer.py) và gọi `start()`, chuẩn bị hai socket IPv4 gốc:
 
 | Socket | Lúc mở app | Khi dùng |
 |---|---|---|
-| UDP discovery | Bind cổng chung 9999, bật quyền gửi broadcast | Gửi và nhận thông báo hiện diện |
-| TCP listener | Bind cổng của phiên, ví dụ 5002 của Minh, rồi `listen()` | Chờ kết nối mới và tạo socket TCP riêng qua `accept()` |
+| UDP discovery (`SOCK_DGRAM`) | Bind cổng chung `9999` (`--udp-port`), bật `SO_BROADCAST` và `SO_REUSEADDR` | Phát và nhận datagram `HELLO` định kỳ |
+| TCP listener (`SOCK_STREAM`) | Bind cổng TCP của phiên (ví dụ `5001`), rồi `listen()` | Chờ kết nối mới và tách socket riêng qua `accept()` cho từng phiên chat hoặc lượt gửi file |
 
-Một địa chỉ IP xác định máy hoặc giao diện mạng. Cổng giúp hệ điều hành đưa dữ liệu đến chương trình cần nhận. Khi bind tới địa chỉ IPv4 trống, ứng dụng lắng nghe trên các giao diện local. Lúc hai người chat, socket được `accept()` mới là socket chuyển dữ liệu. Listener tiếp tục chờ những kết nối khác.
+- Hai máy khác nhau có IP khác nhau nên đều có thể dùng chung cổng TCP `5000`.
+- Khi mở nhiều cửa sổ trên cùng một máy, mỗi cửa sổ chọn một `--port` TCP khác nhau nhưng dùng chung `--udp-port`.
+- Nếu dùng Web GUI (`gui.py`), `GuiServer` mở thêm một HTTP server cục bộ chỉ lắng nghe trên `127.0.0.1` và đẩy cập nhật thời gian thực tới [`ui.html`](ui.html) qua Server-Sent Events (`/api/events`).
 
-Hai máy khác nhau có thể cùng nghe TCP 5000 vì chúng có IP khác nhau. Nếu chạy hai app trên một máy, hãy chọn hai cổng TCP khác nhau. UDP là cổng đã thống nhất để phát hiện peer. Ứng dụng cấu hình socket UDP để các phiên thử trên cùng máy có thể cùng nghe cổng đó.
+## 2. Tự dò broadcast (`--bcast auto`) và phát hiện qua UDP `HELLO`
 
-## 2. Chưa biết IP của nhau, làm sao HELLO đến được?
+Khi bật `--bcast auto` (mặc định), hàm `detect_broadcast_address()` trong `peer.py` đọc danh sách giao diện IPv4 đang hoạt động (Windows dùng `GetIpAddrTable` qua `ctypes`, Linux/macOS dùng `ip`/`ifconfig`), chọn địa chỉ broadcast của đúng subnet đang định tuyến mặc định (ví dụ `192.168.1.255` cho `/24` hoặc `172.20.10.15` cho Hotspot `/28`), và lùi về `127.255.255.255` nếu máy chưa nối mạng LAN.
 
-Giả sử Quan có IP 192.168.1.10, Minh có 192.168.1.12, cùng mạng 192.168.1.0/24. Với mạng này, địa chỉ broadcast theo subnet là 192.168.1.255. Mặc định app nhắm 255.255.255.255, địa chỉ broadcast giới hạn trong mạng cục bộ. Bạn có thể chỉ định địa chỉ subnet bằng tùy chọn `--bcast`.
-
-~~~text
-Quan 192.168.1.10 ─ UDP HELLO tới 192.168.1.255:9999 ──▶ LAN
+```text
+Quan (192.168.1.10) ─ UDP HELLO tới 192.168.1.255:9999 ──▶ LAN
                                                            ├─ Minh:9999
                                                            └─ Huy:9999
 
-Minh `recvfrom()`  →  IP nguồn 192.168.1.10
-Payload JSON     →  tên Quan, cổng TCP 5001, trạng thái online
-~~~
+Minh recvfrom()  → IP nguồn 192.168.1.10
+Payload JSON     → {"v":1,"type":"HELLO","id":"<uuid>","name":"Quan","port":5001,"status":"online"}
+```
 
-Luồng `_broadcast_presence()` dùng `sendto()` để gửi một datagram mỗi 3 giây. Tại máy Minh, hệ điều hành thấy UDP có cổng đích 9999 và đưa datagram đến socket đang nghe. Hàm `recvfrom()` cung cấp dữ liệu và địa chỉ nguồn. Địa chỉ TCP của Quan được ghép từ **IP nguồn của datagram** và **cổng TCP trong JSON**. Cổng nguồn UDP thuộc socket discovery.
+- Mỗi phiên chạy tạo một UUID 32 ký tự (`self.identity`) để phân biệt các peer và tự bỏ qua gói `HELLO` của chính mình.
+- Luồng `_broadcast_presence()` phát `HELLO` mỗi `3` giây (`PRESENCE_INTERVAL`), hoặc phát ngay khi người dùng đổi trạng thái (`online`/`away`).
+- Luồng `_receive_presence()` cập nhật `last_seen` bằng `time.monotonic()`. Nếu quá `10` giây (`PEER_TIMEOUT`) không thấy gói mới, `_expire_peers()` đưa peer đó ra khỏi danh sách online (nhưng vẫn giữ thông tin endpoint, tên và lịch sử chat trong RAM để xem lại hoặc đồng bộ khi kết nối lại).
 
-Mỗi phiên có UUID để tự bỏ qua gói mình phát và phân biệt các người dùng cùng tên. Khi `_receive_presence()` nhận được một HELLO hợp lệ, nó cập nhật _peers[UUID] và lưu thời điểm bằng `time.monotonic()`. Nếu mới thấy UUID đó, Minh được báo Quan vừa xuất hiện. Sau 10 giây không nghe thêm, `_expire_peers()` loại Quan khỏi danh sách. Mốc này tính từ gói nhận cuối cùng. Đổi sang away cập nhật trạng thái và kích hoạt công bố sớm, peer vẫn có thể nhận chat.
+## 3. Khôi phục & đồng bộ lịch sử chat 1-1 theo IP (không dùng database)
 
-**Tự thử.** Ở Minh, chạy `/list`. Ở Quan, nhập `/status away`. Quan sát Minh thấy trạng thái mới. Sau đó tắt Quan và đếm khoảng 10 giây từ gói HELLO cuối đến thông báo offline.
+Vì ứng dụng **không có database** và **không lưu lịch sử tin nhắn ra ổ đĩa**, mỗi phiên mới mở lại sẽ có một UUID mới và RAM trống. Để lịch sử chat không bị mất miễn là vẫn còn ít nhất một bên hoạt động, `peer.py` xử lý theo hai chiều:
 
-## 3. Quan gõ `/chat Minh` thì chuyện gì xảy ra?
+1. **Khớp thông minh peer cùng IP (`_find_stale_peer_ids_locked`)** khi `_receive_presence()` thấy một UUID mới từ `address:port`:
+   - **Ưu tiên 1**: Trùng chính xác `(address, port)` — khôi phục ngay cả khi người dùng đổi tên hiển thị.
+   - **Ưu tiên 2**: Có peer đang offline ở cùng `address` và trùng tên hiển thị — an toàn ngay cả khi đổi cổng TCP.
+   - **Ưu tiên 3**: Nếu trên cùng `address` không còn peer nào khác đang online và chỉ có đúng **1 peer offline** — tự động gộp ngay cả khi người đó đổi cả cổng lẫn tên (phổ biến khi mỗi máy một người trên LAN), nhưng vẫn giữ tách biệt hoàn toàn khi nhiều cửa sổ chạy song song trên `127.0.0.1`.
+2. **Gộp state & cập nhật định danh**:
+   - Lịch sử 1-1 `("peer", old_id)`, hộp tin chưa đọc, khung chat đang mở, và quyền thành viên trong các nhóm chưa rời được chuyển từ `old_id` sang `identity` mới.
+   - Trường `sender_id` của các tin nhắn cũ thuộc `old_id` (trong cả chat 1-1 lẫn nhóm) được cập nhật sang `identity` mới để phía vừa kết nối lại nhận diện đúng đâu là tin nhắn của chính mình (`outgoing = True`).
+3. **Đồng bộ ngược lịch sử qua TCP (`HISTORY_SYNC`)**:
+   - Luồng nền `_sync_reconnected_peer()` chia danh sách lịch sử 1-1 (tối đa `MAX_HISTORY = 500` mục) thành các gói `HISTORY_SYNC` có kích thước an toàn dưới ngưỡng `MAX_FRAME = 64 KiB` (`<= 56 KiB` mỗi lô), kèm `sync_id`, `part`, `total` và danh sách `items`.
+   - Với các nhóm mà peer đó vẫn còn là thành viên, `_sync_reconnected_peer()` cũng gửi kèm `GROUP_SYNC` và `HISTORY_SYNC` của nhóm để tự khôi phục phòng nhóm cho peer vừa mở lại.
 
-1. Trong `lanchat.py`, `handle_line()` phân biệt lệnh bắt đầu bằng dấu / và nội dung chat thường. Nó gọi `open_chat("Minh")`.
-2. Trong `peer.py`, `_find_peer()` lấy thông tin Minh từ bảng discovery. Nếu đã có kết nối chat tới Minh thì dùng lại.
-3. Nếu cần mở mới, Quan gọi `connect()`. Hệ điều hành hai bên trao đổi **SYN → SYN-ACK → ACK** để thiết lập TCP. Ở máy Minh, `_accept()` nhận socket của kết nối mới.
-4. Sau đó, ứng dụng Quan gửi frame CHAT chứa UUID của Quan và UUID đích. Minh trả WELCOME. Đây là lời giới thiệu ở tầng ứng dụng, chạy sau bắt tay TCP.
-5. Ứng dụng ghi socket vào _chats và duy trì luồng đọc. Cùng một kết nối TCP có thể chuyển dữ liệu theo hai hướng.
+## 4. Chat 1-1 và Chat nhóm (rời nhóm, thêm lại & xem tin cũ)
 
-Ví dụ Quan gõ **Chào Minh!** rồi nhấn Enter. `send_message()` gửi một frame MSG. Bên Minh, `_read_chat()` đọc frame và so sánh UUID người gửi với `_active`. Nếu đang xem cuộc trò chuyện với Quan, Minh thấy tin ngay. Nếu đang chat với Huy, tin được lưu vào `_inbox` theo UUID của Quan và giao diện báo số chưa đọc. Khi Minh chọn `/chat Quan`, chương trình lấy các tin đã giữ, hiển thị chúng và xóa bộ đếm của Quan. Chuyển sang peer khác vẫn giữ các kết nối trước đó. Dùng `/leave` khi muốn đóng cuộc chat đang chọn.
+### Chat 1-1
+Khi chọn một peer đang online, `_ensure_chat_connection()` thiết lập kết nối TCP tới `(address, port)` nếu chưa có và bắt tay bằng `CHAT` → `WELCOME`. Các frame `MSG` đi hai chiều trên socket này. Nếu người nhận đang xem hội thoại khác, tin nhắn vào `_inbox[peer_id]` và tăng bộ đếm chưa đọc.
 
-## 4. Tại sao đọc TCP cần 4 byte rồi mới đọc nội dung?
+### Chat nhóm & Đồng bộ thành viên
+- **Tạo nhóm (`create_group`)**: Tạo `group_id` (UUID), lưu vào `self._groups[group_id]` và gửi `GROUP_SYNC` chứa `group_id`, `group_name`, `members`, `member_names` tới các thành viên.
+- **Nhắn tin nhóm (`send_group_message`)**: Gửi `GROUP_MSG` (kèm `msg_id` duy nhất để chống lặp qua `_seen_group_msgs`) trực tiếp tới từng thành viên trong `group.members`.
+- **Rời nhóm (`leave_group`)**: Xóa nhóm khỏi `self._groups` của người rời và gửi `GROUP_LEAVE` tới các thành viên còn lại để xóa `identity` khỏi `group.members`. Nếu một thành viên nào đó lỡ bỏ sót `GROUP_LEAVE` và tiếp tục gửi `GROUP_MSG`, bên đã rời sẽ từ chối dựng lại nhóm và gửi ngược `GROUP_LEAVE` để làm sạch danh sách thành viên.
+- **Thêm thành viên mới hoặc thêm lại người đã rời (`add_group_member`)**:
+  1. Cập nhật `group.members` và gửi `GROUP_SYNC` (`replace_members=True`) cho thành viên mới/quay lại trước, rồi gửi tới các thành viên hiện có (các thành viên hiện có nhận biết thành viên vừa thêm qua phần chênh lệch thành viên và ghi thông báo hệ thống tương ứng).
+  2. Gửi tiếp các lô `HISTORY_SYNC` (`scope="group"`) chứa toàn bộ lịch sử tin nhắn trước đó của nhóm cho thành viên vừa vào/quay lại.
+  3. Bên nhận (`_handle_history_sync`) ghép dữ liệu đồng bộ với lịch sử cục bộ theo `id` (chống trùng lặp), giữ lại `saved_name` nếu là file đã tải ở máy mình và sắp xếp lại theo dấu thời gian `ts` để mọi thông báo hệ thống và tin nhắn hiện đúng trình tự.
 
-TCP đưa cho chương trình một **dòng byte có thứ tự**. Hai lần `sendall()` liên tiếp có thể được nhìn thấy ở bên nhận dưới dạng nhiều đoạn ngắn, hoặc một đoạn lớn chứa cả hai nội dung. Để tìm ranh giới từng tin, xem `send_frame()` và `recv_frame()` trong `protocol.py`.
+## 5. Framing TCP 4-byte (`protocol.py`)
 
-~~~text
-[4 byte ghi N][N byte JSON UTF-8][4 byte ghi M][M byte JSON UTF-8]
-  độ dài frame     payload 1       độ dài frame     payload 2
-~~~
+TCP là luồng byte liên tục nên hai bản tin gửi sát nhau có thể bị gộp hoặc tách đoạn. Hàm `send_frame()` và `recv_frame()` trong [`protocol.py`](protocol.py) dùng giao thức tiền tố độ dài 4 byte:
 
-1. Bên gửi chuyển object sang JSON, mã hóa UTF-8, đếm số byte N và đặt N vào 4 byte big-endian theo thứ tự byte mạng.
-2. Bên nhận dùng `recv_exact()` để lặp đến khi có đủ 4 byte prefix, kiểm tra N, rồi lặp tiếp đến khi đủ N byte.
-3. Nó giải mã payload thành một object và xử lý trường type. Lần đọc sau bắt đầu ở prefix tiếp theo.
+```text
+[4 byte big-endian N][N byte JSON UTF-8][4 byte big-endian M][M byte JSON UTF-8]
+     độ dài frame 1        payload 1         độ dài frame 2        payload 2
+```
 
-Chữ **á** ở dạng Unicode thông dụng chiếm 2 byte trong UTF-8. Độ dài ghi trong header là số byte của toàn bộ JSON sau mã hóa, gồm cả tên trường và dấu cú pháp. Nếu mới nhận 19 trong 30 byte, vòng lặp còn phải chờ 11 byte. Nếu `recv()` trả về dữ liệu rỗng giữa frame, kết nối đã kết thúc trước khi frame hoàn chỉnh.
+- `MAX_FRAME = 64 KiB` (`65536` byte) áp dụng cho mọi frame điều khiển/chat JSON.
+- Các bản tin đồng bộ lịch sử lớn luôn được hàm `_send_history_sync()` chia thành nhiều frame nhỏ hơn `56 KiB` (và tự cắt gọn nội dung quá lớn của 1 mục đơn lẻ nếu cần) để không bao giờ vượt giới hạn khung.
 
-## 5. File đi qua đâu và vì sao chat vẫn chạy?
+## 6. Truyền file độc lập và lưu về máy
 
-Lệnh `/send` giao công việc cho một luồng gửi file. Luồng này mở **socket TCP riêng** tới cùng cổng nghe của máy đích. TCP listener của Minh trả hai socket khác nhau cho hai kết nối. Một socket phục vụ chat, socket kia phục vụ file.
+Khi gửi file (`/send` ở CLI hoặc nút đính kèm / kéo-thả ở Web GUI), `_send_file()` mở một **socket TCP riêng** tới `(peer.address, peer.port)`:
 
-~~~text
-Quan ── TCP chat: [MSG] [MSG] [MSG] ─────────────────────▶ Minh
-Quan ── TCP file: [FILE metadata][byte 1 … byte S] ───────▶ Minh
-Quan ◀─ TCP file: [SAVED] ──────────────────────────────── Minh
-~~~
+```text
+Quan ── TCP chat: [MSG / GROUP_MSG / HISTORY_SYNC] ──────▶ Minh
+Quan ── TCP file: [FILE metadata][byte 1 … byte S] ──────▶ Minh
+Quan ◀─ TCP file: [SAVED] ─────────────────────────────── Minh
+```
 
-Frame FILE báo tên file và kích thước S. Sau frame đó, bên gửi chuyển đúng S byte thô, từng khối tối đa 64 KiB. Bên Minh ghi vào file tạm trong `downloads/`, dùng số byte đã xử lý để tính tiến độ và đổi tên file tạm sau khi nhận đủ. Nếu đã có tài liệu trùng tên, Minh giữ bản cũ và thêm (1), (2),… cho file mới. Sau khi lưu thành công, Minh gửi SAVED để bên Quan hiển thị 100%.
+1. Frame đầu tiên là `FILE` chứa định danh, tên tệp (được kiểm tra an toàn bởi `_file_name()`, chặn path traversal và tên thiết bị Windows như `CON`), kích thước `size` và `group_id` (nếu gửi vào nhóm).
+2. Tiếp theo là đúng `size` byte dữ liệu nhị phân, đọc ghi theo từng khối `CHUNK_SIZE = 64 KiB`.
+3. Bên nhận ghi vào tệp tạm `.incoming-*.part` trong thư mục `downloads/` (hoặc `--downloads`), đổi tên thành tệp đích sau khi nhận đủ `size` byte (nếu trùng tên thì thêm hậu tố `(1)`, `(2)`, ...), rồi gửi lại frame `SAVED` xác nhận lưu xong.
+4. Vì chạy trên socket TCP riêng và luồng riêng, chat 1-1 và chat nhóm vẫn hoạt động trơn tru trong khi file dung lượng lớn đang truyền. (Với thẻ file cũ xuất hiện qua `HISTORY_SYNC`, giao diện hiển thị thông tin tên và dung lượng file đã chia sẻ trong lịch sử mà không truyền lại tệp nhị phân.)
 
-Nếu đường truyền ngắt giữa chừng, `recv()` có thể trả dữ liệu rỗng hoặc báo lỗi. Hàm `_receive_file()` đi qua khối finally và dọn file tạm. Timeout truyền là 15 giây cho một thao tác socket. Minh vẫn có thể nhận tin qua socket chat kể cả khi luồng file đang chờ. Nếu đặt nguyên file và MSG kế tiếp trên một socket, bên nhận sẽ phải đọc xong S byte để đến được header MSG.
+## 7. Đa luồng và đồng bộ khóa
 
-## 6. Các luồng phối hợp như thế nào?
-
-Luồng chính chạy prompt và xử lý lệnh. Luồng phát UDP chờ bộ đếm thời gian. Luồng nhận UDP chờ datagram, định kỳ kiểm tra peer hết hạn. Acceptor chờ kết nối và chuyển socket mới cho worker. Các worker đọc chat hoặc file. Luồng gửi file đọc file và đợi xác nhận.
-
-`_lock` bảo vệ phần trạng thái mà nhiều luồng có thể đụng cùng lúc. Chẳng hạn, `_read_chat()` kiểm tra peer hiện tại và thêm tin vào hộp chưa đọc trong cùng một đoạn giữ khóa. `open_chat()` dùng cùng khóa để chuyển người đang xem và lấy tin chưa đọc. Nếu luồng UDP giữ khóa trong lúc chờ gói, luồng chính có thể bị kẹt khi gọi `/list`. Do đó mã chỉ giữ khóa quanh thao tác với dữ liệu dùng chung.
-
-Khi các luồng cần thông báo, `_say()` dùng khóa xuất. Trong lúc bạn đang gõ, `patch_stdout()` của prompt_toolkit đưa thông báo ra phía trên rồi vẽ lại dòng nhập. Nội dung bạn đã gõ nằm trong vùng nhập của prompt, nên vẫn tiếp tục chỉnh sửa được.
-
-## 7. Cách đọc mã và kiểm tra hiểu bài
-
-1. Mở [`lanchat.py`](lanchat.py), đọc `main()` và `handle_line()` để thấy các điểm vào.
-2. Mở [`peer.py`](peer.py), lần theo `start()` → `_broadcast_presence()` → `_receive_presence()` → `_expire_peers()`.
-3. Đọc `open_chat()` ở phía mở và `_handle_connection()` ở phía nhận. Sau đó xem `send_message()` và `_read_chat()`, chú ý cách `_active` và `_inbox` phối hợp.
-4. Mở [`protocol.py`](protocol.py), đọc `send_frame()`, `recv_frame()`, `recv_exact()`. Tự vẽ dòng byte của hai bản tin đứng liền nhau.
-5. Đọc `_send_file()`, `_receive_file()` và [bài kiểm thử](test_lanchat.py) để xem cách dựng một kết nối file đang chờ, rồi kiểm tra chat vẫn hoạt động.
-
-Ba câu để tự kiểm tra:
-
-- Nếu nhận HELLO từ 192.168.1.10:9999 và JSON ghi port 5001, bạn sẽ gọi TCP connect đến đâu? **192.168.1.10:5001.**
-- Nếu đã đọc prefix và thấy N là 40 nhưng `recv()` mới trả về 13 byte, đọc thêm bao nhiêu byte? **27 byte.**
-- Nếu Minh đang chat với Huy mà Quan gửi tin, tin nằm ở đâu? **Trong hộp chưa đọc theo UUID của Quan tại máy Minh. Chọn `/chat Quan` để mở.**
+- `self._lock` (`threading.Lock`) bảo vệ dữ liệu dùng chung (`_peers`, `_peer_endpoints`, `_chats`, `_groups`, `_history`, `_inbox`, `_group_inbox`, `_transfers`, `_sync_buffers`). Mọi thao tác socket blocking (`recvfrom`, `accept`, `connect`, `recv_frame`, `sendall`) đều nằm ngoài `self._lock`.
+- `self._send_locks[sock]` đảm bảo hai luồng không ghi đan xen byte lên cùng một socket TCP khi `HISTORY_SYNC` và `MSG`/`GROUP_MSG` gửi đồng thời.
+- `self._output_lock` tuần tự hóa thông báo ra CLI (`patch_stdout()`) và đồng bộ hóa thứ tự xuất tin chưa đọc khi người dùng mở hội thoại.

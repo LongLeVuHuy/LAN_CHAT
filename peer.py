@@ -2,6 +2,7 @@
 
 import ctypes
 import ipaddress
+import json
 import ntpath
 import os
 import re
@@ -229,6 +230,8 @@ class LanChat:
         self._seen_group_msg_set = set()
 
         self._history = {}
+        self._offline_hint = set()
+        self._sync_buffers = {}
         self._transfers = {}
         self._logs = deque(maxlen=200)
 
@@ -280,6 +283,7 @@ class LanChat:
         self._emit("log", {"text": message})
 
     def _record_history(self, key, item):
+        item.setdefault("ts", time.time())
         with self._lock:
             items = self._history.setdefault(key, [])
             items.append(item)
@@ -377,6 +381,35 @@ class LanChat:
                 break
             self._presence_changed.wait(PRESENCE_INTERVAL)
 
+    def _find_stale_peer_ids_locked(self, identity, name, address, port):
+        """Find disconnected same-IP peer IDs that should merge into `identity`."""
+        same_ip_ids = [
+            old_id for old_id, old_ep in self._peer_endpoints.items()
+            if old_id != identity and old_ep[0] == address
+        ]
+        if not same_ip_ids:
+            return []
+        exact = [oid for oid in same_ip_ids if self._peer_endpoints[oid] == (address, port)]
+        if exact:
+            return exact
+        if identity in self._peers:
+            return []
+        offline_same_ip = [
+            oid for oid in same_ip_ids
+            if (oid not in self._peers) or (oid in self._offline_hint)
+        ]
+        online_same_ip = [oid for oid in same_ip_ids if oid not in offline_same_ip]
+        name_cf = name.casefold()
+        name_matches = [
+            oid for oid in offline_same_ip
+            if self._known_names.get(oid, "").casefold() == name_cf
+        ]
+        if name_matches:
+            return name_matches
+        if len(online_same_ip) == 0 and len(offline_same_ip) == 1:
+            return offline_same_ip
+        return []
+
     def _receive_presence(self, sock):
         while not self._stop.is_set():
             try:
@@ -388,33 +421,55 @@ class LanChat:
                     stale_sockets = []
                     merged_active = False
                     merged_groups = False
+                    groups_to_sync = set()
+                    should_sync_peer = False
                     with self._lock:
-                        stale_ids = [
-                            old_id for old_id, old_ep in self._peer_endpoints.items()
-                            if old_id != identity and old_ep == endpoint
-                        ]
+                        self._offline_hint.discard(identity)
+                        stale_ids = self._find_stale_peer_ids_locked(identity, name, address, port)
                         for old_id in stale_ids:
                             self._peers.pop(old_id, None)
+                            self._offline_hint.discard(old_id)
                             stale_sockets.extend(self._chats.pop(old_id, []))
-                            if self._known_names.get(old_id, "").casefold() == name.casefold():
-                                old_history = self._history.pop(("peer", old_id), [])
-                                if old_history:
-                                    combined = old_history + self._history.get(("peer", identity), [])
-                                    self._history[("peer", identity)] = combined[-MAX_HISTORY:]
-                                old_inbox = self._inbox.pop(old_id, [])
-                                if old_inbox:
-                                    self._inbox[identity] = old_inbox + self._inbox.get(identity, [])
-                                if self._active == old_id:
-                                    self._active = identity
-                                    merged_active = True
-                                for group in self._groups.values():
-                                    if old_id in group.members:
-                                        group.members.discard(old_id)
-                                        group.members.add(identity)
-                                        group.member_names.pop(old_id, None)
-                                        group.member_names[identity] = name
-                                        merged_groups = True
-                                self._known_names.pop(old_id, None)
+
+                            old_history = self._history.pop(("peer", old_id), [])
+                            if old_history:
+                                for item in old_history:
+                                    if item.get("sender_id") == old_id:
+                                        item["sender_id"] = identity
+                                cur_history = self._history.get(("peer", identity), [])
+                                combined = old_history + cur_history
+                                seen_item_ids = set()
+                                deduped = []
+                                for item in combined:
+                                    iid = item.get("id")
+                                    if iid and iid in seen_item_ids:
+                                        continue
+                                    if iid:
+                                        seen_item_ids.add(iid)
+                                    deduped.append(item)
+                                self._history[("peer", identity)] = deduped[-MAX_HISTORY:]
+
+                            for (hkind, _hid), g_items in self._history.items():
+                                if hkind == "group":
+                                    for item in g_items:
+                                        if item.get("sender_id") == old_id:
+                                            item["sender_id"] = identity
+
+                            old_inbox = self._inbox.pop(old_id, [])
+                            if old_inbox:
+                                self._inbox[identity] = old_inbox + self._inbox.get(identity, [])
+                            if self._active == old_id:
+                                self._active = identity
+                                merged_active = True
+                            for gid, group in self._groups.items():
+                                if old_id in group.members:
+                                    group.members.discard(old_id)
+                                    group.members.add(identity)
+                                    group.member_names.pop(old_id, None)
+                                    group.member_names[identity] = name
+                                    merged_groups = True
+                                    groups_to_sync.add(gid)
+                            self._known_names.pop(old_id, None)
                             self._peer_endpoints.pop(old_id, None)
 
                         previous = self._peers.get(identity)
@@ -433,8 +488,12 @@ class LanChat:
                         for group in self._groups.values():
                             if identity in group.members:
                                 group.member_names[identity] = name
+                        if stale_ids:
+                            should_sync_peer = bool(self._history.get(("peer", identity))) or bool(groups_to_sync)
                     for stale_sock in stale_sockets:
                         self._close_socket(stale_sock)
+                    if should_sync_peer:
+                        self._start_worker(self._sync_reconnected_peer, identity, sorted(groups_to_sync))
                     if is_new:
                         self._say(f"[*] {name} đã xuất hiện ({address}:{port}, {status}).")
                     if changed:
@@ -460,6 +519,7 @@ class LanChat:
             expired = [peer for peer in self._peers.values() if peer.last_seen <= deadline]
             for peer in expired:
                 del self._peers[peer.identity]
+                self._offline_hint.add(peer.identity)
         for peer in expired:
             self._say(f"[*] {peer.name} đã offline ({peer.address}:{peer.port}).")
         if expired:
@@ -655,8 +715,9 @@ class LanChat:
                         pass
         return gid, gname, members, names
 
-    def _upsert_group_from_frame(self, gid, gname, members, names, sender_id, sender_name):
+    def _upsert_group_from_frame(self, gid, gname, members, names, sender_id, sender_name, replace_members=False):
         joined_new = False
+        added_names = []
         with self._lock:
             members = set(members) | {self.identity, sender_id}
             group = self._groups.get(gid)
@@ -671,15 +732,224 @@ class LanChat:
                 group = Group(gid, gname, members, merged_names)
                 self._groups[gid] = group
             else:
+                prev_members = set(group.members)
                 group.name = gname
-                group.members.update(members)
+                if replace_members:
+                    group.members = members
+                else:
+                    group.members.update(members)
                 group.member_names.update(names)
                 group.member_names[sender_id] = sender_name
                 group.member_names[self.identity] = self.name
                 for mid in list(group.members):
                     if mid in self._known_names:
                         group.member_names[mid] = self._known_names[mid]
-        return group, joined_new
+                if replace_members:
+                    added_names = [
+                        group.member_names.get(mid, mid[:8])
+                        for mid in sorted(group.members - prev_members)
+                        if mid != self.identity
+                    ]
+        return group, joined_new, added_names
+
+    def _serialize_history_item(self, item):
+        wire = {
+            "id": str(item.get("id") or uuid.uuid4().hex),
+            "kind": item.get("kind", "text"),
+            "sender_id": item.get("sender_id", self.identity),
+            "sender_name": item.get("sender_name", self.name),
+            "text": str(item.get("text", "")),
+            "time": str(item.get("time", "")),
+        }
+        if isinstance(item.get("ts"), (int, float)) and not isinstance(item.get("ts"), bool):
+            wire["ts"] = item["ts"]
+        if wire["kind"] == "file":
+            if item.get("file_name"):
+                wire["file_name"] = str(item["file_name"])
+            if type(item.get("file_size")) is int:
+                wire["file_size"] = item["file_size"]
+        return wire
+
+    def _fit_sync_item(self, wire, base_frame):
+        def frame_bytes(item_obj):
+            candidate = dict(base_frame, items=[item_obj])
+            return len(json.dumps(candidate, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+        limit = 56 * 1024
+        if frame_bytes(wire) <= limit:
+            return wire
+        trimmed = dict(wire)
+        text = trimmed["text"]
+        while text and frame_bytes(trimmed) > limit:
+            cut = max(1, len(text) // 2)
+            text = text[:cut]
+            trimmed["text"] = text + "…"
+        while trimmed["text"] and frame_bytes(trimmed) > limit:
+            trimmed["text"] = trimmed["text"][:-2]
+        return trimmed
+
+    def _send_history_sync(self, target_id, scope, items, group_id=None):
+        if not items:
+            return
+        sync_id = uuid.uuid4().hex
+        base = {"type": "HISTORY_SYNC", "scope": scope, "sync_id": sync_id, "part": 999, "total": 999}
+        if group_id is not None:
+            base["group_id"] = group_id
+        batches = []
+        current = []
+        limit = 56 * 1024
+        for raw in items:
+            wire = self._fit_sync_item(self._serialize_history_item(raw), base)
+            candidate_len = len(json.dumps(dict(base, items=current + [wire]), ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            if current and candidate_len > limit:
+                batches.append(current)
+                current = [wire]
+            else:
+                current.append(wire)
+        if current:
+            batches.append(current)
+
+        total = len(batches)
+        for part, batch in enumerate(batches, start=1):
+            frame = {"type": "HISTORY_SYNC", "scope": scope, "sync_id": sync_id,
+                     "part": part, "total": total, "items": batch}
+            if group_id is not None:
+                frame["group_id"] = group_id
+            self._send_to_peer_id(target_id, frame)
+
+    def _sync_reconnected_peer(self, target_id, group_ids):
+        try:
+            with self._lock:
+                peer_items = list(self._history.get(("peer", target_id), ()))
+            if peer_items:
+                self._send_history_sync(target_id, "peer", peer_items)
+            for gid in group_ids:
+                with self._lock:
+                    group = self._groups.get(gid)
+                    if group is None or target_id not in group.members:
+                        continue
+                    sync_frame = self._group_sync_frame(group, "GROUP_SYNC")
+                    group_items = list(self._history.get(("group", gid), ()))
+                self._send_to_peer_id(target_id, sync_frame)
+                if group_items:
+                    self._send_history_sync(target_id, "group", group_items, group_id=gid)
+        except (OSError, EOFError, protocol.ProtocolError):
+            pass
+
+    def _sync_group_history_to_member(self, target_id, group_id, items_snapshot):
+        try:
+            self._send_history_sync(target_id, "group", items_snapshot, group_id=group_id)
+        except (OSError, EOFError, protocol.ProtocolError):
+            pass
+
+    def _validate_history_item(self, raw):
+        if not isinstance(raw, dict):
+            raise protocol.ProtocolError("Mục lịch sử không hợp lệ")
+        iid = raw.get("id")
+        hkind = raw.get("kind")
+        if not isinstance(iid, str) or not 1 <= len(iid) <= 64:
+            raise protocol.ProtocolError("Mã tin lịch sử không hợp lệ")
+        if hkind not in {"text", "system", "file"}:
+            raise protocol.ProtocolError("Loại tin lịch sử không hợp lệ")
+        sender_id = protocol.peer_id(raw.get("sender_id"))
+        sender_name = protocol.peer_name(raw.get("sender_name"))
+        text = raw.get("text")
+        htime = raw.get("time")
+        if not isinstance(text, str) or not isinstance(htime, str) or len(htime) > 16:
+            raise protocol.ProtocolError("Nội dung tin lịch sử không hợp lệ")
+        item = {
+            "id": iid,
+            "kind": hkind,
+            "sender_id": sender_id,
+            "sender_name": sender_name,
+            "text": protocol.safe_display(text),
+            "time": protocol.safe_display(htime),
+            "outgoing": sender_id == self.identity,
+        }
+        ts = raw.get("ts")
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+            item["ts"] = float(ts)
+        if hkind == "file":
+            fname = raw.get("file_name")
+            fsize = raw.get("file_size")
+            item["file_name"] = protocol.safe_display(fname) if isinstance(fname, str) and len(fname) <= 180 else ""
+            item["file_size"] = fsize if type(fsize) is int and fsize >= 0 else 0
+            item["saved_name"] = None
+            item["transfer_id"] = None
+        return item
+
+    def _handle_history_sync(self, record, identity, name):
+        scope = record.get("scope")
+        sync_id = record.get("sync_id")
+        part = record.get("part")
+        total = record.get("total")
+        raw_items = record.get("items")
+        if (scope not in {"peer", "group"}
+                or not isinstance(sync_id, str) or not 1 <= len(sync_id) <= 64
+                or type(part) is not int or type(total) is not int
+                or not 1 <= part <= total <= 100
+                or not isinstance(raw_items, list) or len(raw_items) > MAX_HISTORY):
+            raise protocol.ProtocolError("Gói đồng bộ lịch sử không hợp lệ")
+        gid = protocol.group_id(record.get("group_id")) if scope == "group" else None
+        parsed_items = [self._validate_history_item(item) for item in raw_items]
+
+        completed = None
+        with self._lock:
+            if scope == "group" and gid not in self._groups:
+                return
+            buf_key = (identity, sync_id)
+            buf = self._sync_buffers.get(buf_key)
+            if buf is None:
+                if len(self._sync_buffers) >= 32:
+                    oldest_key = next(iter(self._sync_buffers))
+                    self._sync_buffers.pop(oldest_key, None)
+                buf = {"scope": scope, "group_id": gid, "total": total, "parts": {}}
+                self._sync_buffers[buf_key] = buf
+            elif buf["total"] != total or buf["scope"] != scope or buf["group_id"] != gid:
+                raise protocol.ProtocolError("Siêu dữ liệu đồng bộ lịch sử không nhất quán")
+            buf["parts"][part] = parsed_items
+            if len(buf["parts"]) == total:
+                self._sync_buffers.pop(buf_key, None)
+                completed = [item for idx in range(1, total + 1) for item in buf["parts"][idx]]
+
+        if completed is None:
+            return
+
+        key = ("peer", identity) if scope == "peer" else ("group", gid)
+        added_count = 0
+        gname = None
+        with self._lock:
+            if scope == "group":
+                group = self._groups.get(gid)
+                if group is None:
+                    return
+                gname = group.name
+            existing = self._history.get(key, [])
+            existing_by_id = {it["id"]: it for it in existing if "id" in it}
+            synced_ids = set()
+            merged = []
+            for it in completed:
+                if it["id"] in synced_ids:
+                    continue
+                synced_ids.add(it["id"])
+                if it["id"] in existing_by_id:
+                    merged.append(existing_by_id[it["id"]])
+                else:
+                    merged.append(it)
+                    added_count += 1
+            for it in existing:
+                if it.get("id") not in synced_ids:
+                    merged.append(it)
+            if all(isinstance(it.get("ts"), (int, float)) for it in merged):
+                merged.sort(key=lambda it: it["ts"])
+            self._history[key] = merged[-MAX_HISTORY:]
+
+        if added_count > 0:
+            if scope == "peer":
+                self._say(f"[*] Đã đồng bộ {added_count} tin nhắn cũ với {name}.")
+            else:
+                self._say(f'[*] Đã đồng bộ {added_count} tin nhắn cũ của nhóm "{gname}".')
+            self._emit("message", {"kind": key[0], "id": key[1]})
 
     def _remember_group_msg(self, msg_id):
         if msg_id in self._seen_group_msg_set:
@@ -727,7 +997,9 @@ class LanChat:
                     self._emit("message", {"kind": "peer", "id": identity})
                 elif kind == "GROUP_SYNC":
                     gid, gname, members, names = self._validate_group_meta(record)
-                    group, joined_new = self._upsert_group_from_frame(gid, gname, members, names, identity, name)
+                    group, joined_new, added_names = self._upsert_group_from_frame(
+                        gid, gname, members, names, identity, name, replace_members=True,
+                    )
                     if joined_new:
                         notice = f'{name} đã thêm bạn vào nhóm "{gname}" ({len(group.members)} thành viên).'
                         self._record_history(("group", gid), {
@@ -740,6 +1012,19 @@ class LanChat:
                             "outgoing": False,
                         })
                         self._say(f"[*] {notice}")
+                    elif added_names:
+                        notice = f'{name} đã thêm {", ".join(added_names)} vào nhóm "{gname}".'
+                        self._record_history(("group", gid), {
+                            "id": uuid.uuid4().hex,
+                            "kind": "system",
+                            "sender_id": identity,
+                            "sender_name": name,
+                            "text": notice,
+                            "time": self._now_str(),
+                            "outgoing": False,
+                        })
+                        self._say(f"[*] {notice}")
+                        self._emit("message", {"kind": "group", "id": gid})
                     self._emit("groups")
                 elif kind == "GROUP_MSG":
                     gid, gname, members, names = self._validate_group_meta(record)
@@ -750,9 +1035,25 @@ class LanChat:
                         raise protocol.ProtocolError("Mã tin nhóm không hợp lệ")
                     message = protocol.safe_display(record["text"])
                     with self._lock:
-                        if msg_id and not self._remember_group_msg(msg_id):
-                            continue
-                    self._upsert_group_from_frame(gid, gname, members, names, identity, name)
+                        group = self._groups.get(gid)
+                        if group is None:
+                            is_member = False
+                        else:
+                            is_member = True
+                            if msg_id and not self._remember_group_msg(msg_id):
+                                continue
+                            group.name = gname
+                            group.members.add(identity)
+                            group.member_names[identity] = name
+                            for mid in list(group.members):
+                                if mid in self._known_names:
+                                    group.member_names[mid] = self._known_names[mid]
+                    if not is_member:
+                        try:
+                            self._send_frame(sock, {"type": "GROUP_LEAVE", "group_id": gid})
+                        except OSError:
+                            pass
+                        continue
                     self._record_history(("group", gid), {
                         "id": msg_id or uuid.uuid4().hex,
                         "kind": "text",
@@ -797,6 +1098,8 @@ class LanChat:
                         })
                         self._say(f"[*] {notice}")
                         self._emit("groups")
+                elif kind == "HISTORY_SYNC":
+                    self._handle_history_sync(record, identity, name)
                 else:
                     raise protocol.ProtocolError("Frame chat không hợp lệ")
         except (OSError, EOFError, protocol.ProtocolError) as exc:
@@ -815,6 +1118,9 @@ class LanChat:
             if connections:
                 return
             del self._chats[identity]
+            self._offline_hint.add(identity)
+            for key in [k for k in self._sync_buffers if k[0] == identity]:
+                self._sync_buffers.pop(key, None)
             if self._active == identity:
                 self._active = None
         if name and not self._stop.is_set():
@@ -973,17 +1279,26 @@ class LanChat:
                 raise ValueError("Nhóm không còn tồn tại.")
             if peer.identity in group.members:
                 raise ValueError(f"{peer.name} đã ở trong nhóm.")
+            history_snapshot = list(self._history.get(("group", gid), ()))
             group.members.add(peer.identity)
             group.member_names[peer.identity] = peer.name
             others = [mid for mid in group.members if mid != self.identity]
             sync_frame = self._group_sync_frame(group, "GROUP_SYNC")
             gname = group.name
 
-        for mid in others:
+        # Send GROUP_SYNC to the newly added member first so the group exists before HISTORY_SYNC arrives.
+        ordered_others = [peer.identity] + [mid for mid in others if mid != peer.identity]
+        new_member_synced = False
+        for mid in ordered_others:
             try:
                 self._send_to_peer_id(mid, sync_frame)
+                if mid == peer.identity:
+                    new_member_synced = True
             except (OSError, EOFError, protocol.ProtocolError):
                 pass
+
+        if new_member_synced and history_snapshot:
+            self._start_worker(self._sync_group_history_to_member, peer.identity, gid, history_snapshot)
 
         notice = f'Đã thêm {peer.name} vào nhóm "{gname}".'
         self._record_history(("group", gid), {
@@ -1356,7 +1671,8 @@ class LanChat:
                 "error": None,
                 "time": self._now_str(),
             }
-        target_key = ("group", group_id) if (group_id and group_id in self._groups) else ("peer", identity)
+            is_group_member = bool(group_id and group_id in self._groups)
+        target_key = ("group", group_id) if is_group_member else ("peer", identity)
         self._record_history(target_key, {
             "id": transfer_id,
             "kind": "file",
@@ -1414,13 +1730,14 @@ class LanChat:
             peers_list = []
             for pid in known_peer_ids:
                 online_peer = self._peers.get(pid)
+                last_ep = self._peer_endpoints.get(pid, ("", 0))
                 history = self._history.get(("peer", pid), ())
                 last_item = history[-1] if history else None
                 peers_list.append({
                     "id": pid,
                     "name": online_peer.name if online_peer else self._known_names.get(pid, pid[:8]),
-                    "address": online_peer.address if online_peer else "",
-                    "port": online_peer.port if online_peer else 0,
+                    "address": online_peer.address if online_peer else last_ep[0],
+                    "port": online_peer.port if online_peer else last_ep[1],
                     "status": online_peer.status if online_peer else "offline",
                     "online": online_peer is not None,
                     "unread": len(self._inbox.get(pid, ())),

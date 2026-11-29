@@ -1,7 +1,6 @@
 """Command-line entry point for LAN Chat."""
 
 import argparse
-import ipaddress
 import shlex
 
 from prompt_toolkit import PromptSession

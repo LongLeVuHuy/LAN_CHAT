@@ -26,13 +26,13 @@
 \begin{document}
 
 \thispagestyle{empty}
-\vspace*{22mm}
+\vspace*{20mm}
 {\large MÔN MẠNG MÁY TÍNH\par}
-\vspace{15mm}
-{\color{inkblue}\Huge\bfseries LAN Chat và chia sẻ file\par}
+\vspace{14mm}
+{\color{inkblue}\Huge\bfseries LAN Chat và Chia sẻ File\par}
 \vspace{4mm}
-{\Large Lập trình Socket TCP và UDP\par}
-\vspace{20mm}
+{\Large Báo cáo đồ án Lập trình Socket TCP và UDP\par}
+\vspace{18mm}
 \begin{tabular}{@{}ll@{}}
 Nhóm thực hiện & \rule{8cm}{0.4pt}\\[3mm]
 Họ tên / MSSV & \rule{8cm}{0.4pt}\\[3mm]
@@ -43,247 +43,211 @@ Ngày nộp & \rule{8cm}{0.4pt}
 \end{tabular}
 \vfill
 {\large\bfseries Tóm tắt\par}
-Ứng dụng cho phép các máy IPv4 trong cùng LAN tự phát hiện nhau, trò chuyện
-hai chiều và gửi file. Mỗi phiên chạy vừa phát và nghe UDP, vừa lắng nghe và
-mở kết nối TCP. Giao thức dùng UDP broadcast để công bố hiện diện, khung
-JSON có tiền tố độ dài để điều khiển TCP, cùng một kết nối TCP riêng cho mỗi
-lượt gửi file. Báo cáo mô tả giao thức, mô hình luồng và các kịch bản kiểm thử.
+Ứng dụng \textbf{LAN Chat} cho phép các máy tính trong cùng mạng nội bộ IPv4 tự tìm thấy
+nhau, trò chuyện 1-1, trò chuyện theo nhóm và gửi tệp trực tiếp theo mô hình ngang hàng
+(peer-to-peer), không cần máy chủ trung tâm và không dùng cơ sở dữ liệu. Hệ thống sử dụng
+UDP broadcast để tìm bạn chat, khung JSON có tiền tố độ dài 4 byte trên TCP để gửi tin và
+đồng bộ lịch sử từ bộ nhớ RAM của các peer đang hoạt động, cùng một kết nối TCP riêng cho mỗi
+lượt gửi tệp để lưu xuống thư mục \code{downloads/}. Người dùng có thể chạy ứng dụng bằng
+giao diện dòng lệnh (CLI) hoặc giao diện web cục bộ (Web GUI).
 \clearpage
 
-\section{Yêu cầu và kiến trúc}
-Bài tập yêu cầu mô hình peer-to-peer dùng Socket API gốc của ngôn ngữ lập trình.
-Phiên bản này dùng Python \code{socket} cho toàn bộ giao tiếp mạng. Thư viện
-\code{prompt\_toolkit} phụ trách nhập và vẽ lại dòng lệnh.
+\section{Đặt vấn đề và kiến trúc tổng quan}
+Trong một mạng nội bộ (Wi-Fi gia đình hoặc Mobile Hotspot), các thiết bị cần giao tiếp trực
+tiếp với nhau mà không phụ thuộc máy chủ cài đặt sẵn. Chương trình được thiết kế bằng
+Python 3.11+ sử dụng \code{socket} gốc cho toàn bộ kết nối mạng, không dùng cơ sở dữ liệu
+ngoài: dữ liệu trò chuyện chỉ lưu trong RAM khi còn ít nhất một người tham gia đang mở ứng
+dụng, còn các tệp gửi qua mạng được lưu về máy người nhận.
 
+Hệ thống tách ba loại luồng mạng rõ ràng để không cản trở lẫn nhau:
 \begin{center}
-\begin{tabular}{@{}p{0.27\linewidth}c p{0.46\linewidth}@{}}
+\begin{tabular}{@{}p{0.26\linewidth}c p{0.50\linewidth}@{}}
 \toprule
-\textbf{Quan} & \textbf{Luồng dữ liệu} & \textbf{Minh và các peer khác}\\
+\textbf{Kênh mạng} & \textbf{Hướng} & \textbf{Mục đích sử dụng}\\
 \midrule
-UDP socket & $\longleftrightarrow$ & UDP broadcast hiện diện cho cả LAN\\
-TCP chat socket & $\longleftrightarrow$ & Một phiên chat hai chiều giữa hai peer\\
-TCP file socket & $\longrightarrow$ & Một kết nối riêng cho từng lượt gửi file\\
+UDP (\code{--udp-port 9999}) & $\longleftrightarrow$ & Phát và nhận gói \code{HELLO} để tự tìm peer trong mạng LAN.\\
+TCP chat (\code{--port 5000}) & $\longleftrightarrow$ & Nhắn tin 1-1, nhắn tin nhóm và đồng bộ lịch sử (\code{HISTORY\_SYNC}).\\
+TCP file (\code{--port 5000}) & $\longrightarrow$ & Mở kết nối riêng cho từng tệp gửi đi để không chặn luồng chat.\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-\subsection{Cổng và định danh}
-Mọi phiên dùng chung cổng UDP mặc định \code{9999}. Mỗi máy có cổng TCP nghe
-riêng trong phạm vi máy đó. Hai máy khác nhau có thể cùng dùng \code{5000},
-còn khi thử nhiều phiên trên một máy thì mỗi phiên cần một cổng TCP khác.
-Mỗi phiên tạo một UUID và dùng nó làm khóa trong bảng peer, danh sách kết nối
-và hộp tin chưa đọc. Tên hiển thị có thể trùng, nên lệnh \code{/list} cấp số
-cho từng peer để chọn. UUID thay đổi khi mở lại chương trình.
-
-\subsection{Các tệp mã nguồn}
+\subsection{Phân công các tệp trong dự án}
 \begin{tabularx}{\linewidth}{@{}lY@{}}
 \toprule
-\textbf{Tệp} & \textbf{Trách nhiệm}\\
+\textbf{Tệp} & \textbf{Chức năng chính}\\
 \midrule
-\code{lanchat.py} & Phân tích tham số, đọc lệnh và vận hành console.\\
-\code{peer.py} & Quản lý discovery, vòng đời socket, chat, tin chưa đọc và chuyển file.\\
-\code{protocol.py} & Mã hóa, kiểm tra bản tin và đọc frame TCP.\\
-\code{test\_lanchat.py} & Kiểm tra giao thức và tích hợp qua socket thực.\\
+\code{protocol.py} & Đóng gói và đọc khung JSON 4 byte (\code{MAX\_FRAME = 64 KiB}), mã hóa/giải mã gói \code{HELLO}, kiểm tra hợp lệ ID và tên peer/nhóm.\\
+\code{peer.py} & Lõi xử lý ngang hàng (\code{LanChat}): tự dò địa chỉ broadcast, quản lý peer online/offline, chat 1-1, chat nhóm, đồng bộ lịch sử trong RAM và truyền tệp.\\
+\code{gui.py} & Máy chủ HTTP + Server-Sent Events (SSE) cục bộ tại \code{127.0.0.1}, kết nối giao diện web với \code{LanChat}.\\
+\code{ui.html} & Giao diện web (hiển thị danh sách bạn, nhóm, modal thành viên, kéo-thả tệp, nhật ký socket, tương thích màn hình nhỏ).\\
+\code{lanchat.py} & Giao diện dòng lệnh dùng \code{prompt\_toolkit} (hỗ trợ cờ \code{--gui} để mở giao diện web).\\
 \bottomrule
 \end{tabularx}
 
-\subsection{Các thao tác người dùng}
-\code{/list} xem peer, \code{/status online} và \code{/status away} đổi trạng thái.
-\code{/chat} chọn theo tên hoặc số, mỗi dòng văn bản gửi một tin nhắn.
-\code{/send} gửi file cho peer đó. \code{/leave} đóng cuộc chat, \code{/help}
-xem cú pháp và \code{/quit} thoát. Tin từ peer khác được xếp vào hộp tin
-chưa đọc trong bộ nhớ cho đến khi chuyển sang peer đó.
-\clearpage
+\subsection{Cổng mạng và định danh phiên}
+Mỗi khi mở ứng dụng, chương trình tạo ngẫu nhiên một mã UUID 32 ký tự (\code{identity}) để
+phân biệt các phiên chạy kể cả khi đặt trùng tên hiển thị (1--40 ký tự). Hai máy khác IP có
+thể dùng cùng cổng TCP \code{5000}; nếu mở nhiều cửa sổ trên cùng một máy để thử nghiệm thì
+mỗi cửa sổ dùng một \code{--port} TCP riêng nhưng dùng chung \code{--udp-port 9999}.
 
-\section{Discovery và định dạng bản tin}
-\subsection{UDP broadcast}
-Khi khởi động, peer mở TCP listener trước để biết cổng cần công bố. Tiếp đó
-nó bật \code{SO\_BROADCAST}, bind UDP vào các giao diện IPv4 và phát một
-datagram JSON UTF-8 mỗi 3 giây. Đổi trạng thái đánh thức luồng phát để công
-bố sớm hơn. Tùy chọn \code{--bcast} chọn địa chỉ broadcast, mặc định
-\code{255.255.255.255} cho mạng cục bộ.
+\section{Tự phát hiện peer qua UDP Broadcast}
+Khi khởi động, hàm \code{start()} mở TCP listener trước để biết cổng nghe thực tế, rồi mở
+UDP socket bật \code{SO\_BROADCAST} và \code{SO\_REUSEADDR}. Với mặc định \code{--bcast auto},
+hàm \code{detect\_broadcast\_address()} đọc danh sách giao diện IPv4 đang hoạt động của máy
+(Windows dùng \code{GetIpAddrTable}, Linux/macOS dùng \code{ip} hoặc \code{ifconfig}) và tự
+tính đúng địa chỉ broadcast của mạng đang kết nối (ví dụ \code{192.168.1.255} cho mạng \code{/24}
+hoặc \code{172.20.10.15} cho Hotspot \code{/28}). Nếu máy chưa nối mạng LAN, địa chỉ tự lùi về
+\code{127.255.255.255}.
 
+Mỗi 3 giây (\code{PRESENCE\_INTERVAL = 3}), luồng phát gửi một gói JSON ngắn qua UDP:
 \begin{verbatim}
 {"v":1,"type":"HELLO","id":"9840355bc8b94e9bac536d1003f159a3",
  "name":"Minh","port":5002,"status":"online"}
 \end{verbatim}
-Dòng trên được xuống dòng để dễ đọc. UDP truyền toàn bộ JSON trong một
-datagram. IP của Minh lấy từ địa chỉ nguồn do \code{recvfrom()} trả về.
-Trường \code{port} là cổng TCP đã công bố. Cổng nguồn của gói UDP là thông
-tin ở tầng vận chuyển UDP. Peer kiểm tra trường dữ liệu và bỏ qua datagram
-mang UUID của chính mình.
+Bên nhận đọc địa chỉ IP nguồn từ \code{recvfrom()} và ghép với \code{port} trong gói JSON
+để biết địa chỉ TCP của bạn chat. Mỗi gói \code{HELLO} cập nhật đồng hồ \code{last\_seen};
+nếu quá 10 giây (\code{PEER\_TIMEOUT = 10}) không nhận được tin mới, peer được đánh dấu offline
+nhưng thông tin địa chỉ IP và lịch sử trò chuyện vẫn được giữ lại trong RAM.
 
-Mỗi lần nhận cập nhật \code{last\_seen} bằng \code{time.monotonic()}. Nếu
-\(t_{\mathrm{now}}-t_{\mathrm{last}}\ge 10~\mathrm{s}\), peer bị xóa khỏi danh sách
-phát hiện. Luồng nhận đặt timeout 0,5 giây để vẫn kiểm tra hạn trong lúc im
-lặng. \code{away} là trạng thái tự đặt và peer đó vẫn có thể nhận TCP.
-
-\subsection{TCP framing}
+\section{Đóng gói bản tin trên TCP (Framing 4 byte)}
+Vì TCP truyền dữ liệu dưới dạng dòng byte liên tục, nhiều bản tin gửi sát nhau có thể đến
+cùng một lần đọc hoặc bị tách thành nhiều mảnh nhỏ. Để phân tách ranh giới từng bản tin chính
+xác, \code{protocol.py} đặt trước mỗi payload JSON một phần đầu (header) cố định 4 byte:
 \begin{center}
 \begin{tabular}{@{}ll@{}}
 \toprule
-\textbf{Phần} & \textbf{Cách mã hóa}\\
+\textbf{Thành phần} & \textbf{Quy ước}\\
 \midrule
-Tiền tố & 4 byte, số nguyên không dấu big-endian\\
-Payload & \(N\) byte JSON UTF-8, với \(1\le N\le 65536\)\\
+Tiền tố độ dài & 4 byte số nguyên không dấu big-endian (\code{!I}) ghi giá trị \(N\)\\
+Nội dung (Payload) & \(N\) byte JSON mã hóa UTF-8, giới hạn \(1 \le N \le 65536\) (64 KiB)\\
 \bottomrule
 \end{tabular}
 \end{center}
-TCP cung cấp luồng byte có thứ tự. \code{recv\_frame()} đọc đủ 4 byte
-để biết \(N\), rồi \code{recv\_exact()} lặp đến khi đủ \(N\) byte. Khi
-gọi \code{recv()}, dữ liệu có thể đến từng đoạn hoặc chứa nhiều frame đã nối
-liền. Giới hạn kích thước giúp từ chối prefix không hợp lệ trước khi đọc
-payload. EOF trước khi đọc byte đầu tiên của frame có thể là đóng bình
-thường. EOF ở giữa header hoặc payload báo dữ liệu dở dang.
-\clearpage
+Hàm \code{recv\_exact()} đọc đủ 4 byte đầu để lấy kích thước \(N\), kiểm tra \(N\) không vượt
+64 KiB để tránh cấp phát bộ nhớ bất thường, rồi mới đọc tiếp đúng \(N\) byte JSON. Nhờ quy tắc
+này, các luồng nhận tin không bị dính hoặc mất ranh giới bản tin.
 
-\section{Chat và truyền file}
-\subsection{Mở, chuyển và đóng phiên chat}
-Khi gõ \code{/chat Minh}, Quan tra địa chỉ đích trong danh sách hiện diện.
-Nếu đã có kết nối với Minh, Quan chọn lại socket đó. Với kết nối mới, hệ
-điều hành thực hiện TCP three-way handshake, rồi hai ứng dụng trao đổi
-\code{CHAT} và \code{WELCOME}. Mỗi frame mở phiên chứa
-\code{v}, \code{type}, \code{id}, \code{name} và \code{target}. Quan
-kiểm tra UUID của Minh trong lời xác nhận.
+\section{Chat 1-1 và khôi phục lịch sử theo địa chỉ IP}
+\subsection{Nguyên tắc lưu trữ trên RAM}
+Ứng dụng không sử dụng cơ sở dữ liệu hay tệp nhật ký tin nhắn trên đĩa. Mọi cuộc trò chuyện
+1-1 và nhóm nằm trong bảng \code{LanChat.\_history} trên RAM (giới hạn tối đa \code{MAX\_HISTORY = 500}
+mục gần nhất cho mỗi hội thoại). Nhờ vậy, chỉ cần còn ít nhất một bên đang chạy chương trình,
+dữ liệu lịch sử vẫn tồn tại và sẵn sàng đồng bộ lại.
 
-Các frame \code{MSG} mang trường \code{text}. Khi Minh đang chat với Quan,
-tin của Quan hiện ngay. Khi Minh đang xem peer khác, tin đi vào hộp chưa
-đọc của Quan. Hộp được lấy ra khỏi bảng khi Minh chọn Quan. Mỗi peer có
-thể duy trì kết nối tới nhiều peer khác. Nếu hai đầu cùng mở kết nối tới
-nhau, chương trình giữ các kết nối và mỗi lần gửi chỉ chọn một socket.
-\code{/leave} gửi \code{BYE} rồi đóng các socket tới peer đang chọn. \code{/quit}
-đóng socket của toàn bộ phiên chạy.
-
-\subsection{Truyền file độc lập với chat}
+\subsection{Nhận diện thông minh khi một người mở lại ứng dụng}
+Khi một người tắt và mở lại ứng dụng, phiên mới sinh một \code{identity} mới và RAM trống.
+Khi nhận gói \code{HELLO} từ một peer mới ở địa chỉ IP đã từng gặp, hàm
+\code{\_find\_stale\_peer\_ids\_locked()} đối chiếu theo 3 mức ưu tiên:
 \begin{enumerate}
-\item Luồng gửi mở TCP riêng đến cổng của peer và gửi frame \code{FILE}
-có các trường định danh, \code{filename} và \code{size}.
-\item Kế tiếp là đúng \code{size} byte thô, đọc và ghi tối đa 64 KiB mỗi
-lượt. Bên nhận có luồng riêng cho socket này.
-\item Bên nhận ghi vào file tạm \code{.part} trong \code{downloads/}. Khi đủ
-byte, nó đổi sang tên đích. Tên đã có được giữ lại, file mới nhận thêm
-hậu tố như \code{(1)}.
-\item Bên nhận gửi frame \code{SAVED}. Khi nhận frame này, bên gửi hiện
-100\% và xác nhận file đã được lưu ở đầu kia.
+\item \textbf{Trùng cả IP và cổng TCP}: nhận diện ngay cả khi người đó vừa đổi tên hiển thị.
+\item \textbf{Peer đang offline cùng IP và trùng tên}: nhận diện an toàn khi người đó mở lại ở một cổng TCP khác.
+\item \textbf{Peer offline duy nhất trên IP đó}: nếu trên cùng địa chỉ IP không còn cửa sổ nào khác đang online,
+hệ thống tự ghép với peer offline duy nhất đó kể cả khi đổi cả tên lẫn cổng (đúng với tình huống mỗi máy một người trên LAN).
 \end{enumerate}
-Khi \(S>0\), tiến độ được tính bằng \(100b/S\), với \(b\) là số byte xử lý
-và \(S\) là kích thước file. Giao diện cập nhật theo các mốc 10\% có
-thể nhảy mốc với file nhỏ. File rỗng vẫn có header và xác nhận lưu.
+Quy tắc này giúp giữ tách biệt hoàn toàn các cửa sổ thử nghiệm chạy cùng lúc trên \code{127.0.0.1}
+(không bao giờ cướp lịch sử của cửa sổ đang online).
 
-Cả một file có thể chiếm dòng byte TCP rất lâu. Socket độc lập cho phép
-bên nhận vẫn đọc frame \code{MSG} từ socket chat khi socket file đang chờ dữ
-liệu. Hai kết nối dùng cùng cổng TCP nghe ở máy đích và được phân biệt theo
-từng kết nối được trả về bởi \code{accept()}.
-\clearpage
+\subsection{Đồng bộ hai chiều qua \code{HISTORY\_SYNC}}
+Sau khi ghép định danh cũ sang định danh mới, peer còn hoạt động cập nhật lại \code{sender\_id}
+trong các bản ghi cũ về \code{identity} mới, rồi khởi chạy luồng \code{\_sync\_reconnected\_peer()}
+để gửi ngược lại toàn bộ lịch sử 1-1 (và khôi phục lại các nhóm mà peer đó chưa rời). Nếu danh
+sách tin nhắn lớn hơn 56 KiB, hàm \code{\_send\_history\_sync()} tự động chia thành nhiều khung
+\code{HISTORY\_SYNC} kế tiếp nhau để luôn nằm dưới giới hạn 64 KiB của mỗi frame TCP. Bên nhận
+kiểm tra tính hợp lệ từng mục, khử trùng theo mã tin và tính lại hướng tin nhắn (\code{outgoing})
+dựa trên \code{sender\_id == self.identity}.
 
-\section{Đa luồng, đồng bộ và lỗi}
-\begin{tabularx}{\linewidth}{@{}p{0.25\linewidth}YY@{}}
-\toprule
-\textbf{Luồng} & \textbf{Chờ} & \textbf{Trách nhiệm}\\
-\midrule
-Chính & Bàn phím, thao tác mở chat & Điều phối lệnh và gửi tin.\\
-Phát UDP & Đồng hồ hoặc sự kiện & Phát hiện diện định kỳ hoặc khi đổi trạng thái.\\
-Nhận UDP & Datagram hoặc timeout & Cập nhật và loại peer quá hạn.\\
-TCP acceptor & Kết nối mới & Chuyển socket cho luồng xử lý.\\
-Nhận TCP & Socket chat hoặc file & Đọc frame chat, hoặc ghi file được gửi đến.\\
-Gửi file & Đọc file, ghi socket, phản hồi & Truyền nội dung, báo tiến độ và đợi \code{SAVED}.\\
-\bottomrule
-\end{tabularx}
-
-\subsection{Đồng bộ và giao diện}
-Một khóa bảo vệ trạng thái dùng chung như danh sách peer, socket đang
-mở, người đang chat và tin chưa đọc. Các thao tác mạng diễn ra bên ngoài
-khóa trạng thái để một kết nối đang chờ dữ liệu không chặn cập nhật
-discovery. Khóa xuất giúp mỗi lần in thông báo từ một luồng hoàn tất
-liền mạch. \code{patch\_stdout()} nhận đầu ra trong lúc prompt đang hoạt động,
-in thông báo và vẽ lại vùng nhập kèm nội dung cũ.
-
-\subsection{Xử lý lỗi}
+\section{Chat nhóm: rời nhóm, thêm lại và xem tin cũ}
 \begin{itemize}
-\item Cổng TCP đã dùng và lỗi bind UDP được báo khi khởi động. Kết nối TCP
-đi và đàm phán phiên mới dùng timeout 4 giây.
-\item EOF hoặc lỗi nhận làm đóng socket chat tương ứng và báo trạng thái
-khi hết kết nối tới peer đó. Bảng discovery vẫn được cập nhật theo UDP.
-\item Lệnh sai, peer không có trong danh sách và file nguồn không tồn tại
-được báo ngay trên console. Tên file đến bị kiểm tra trước khi ghi.
-\item Trong truyền file, chờ socket quá 15 giây hoặc thiếu byte gây lỗi.
-File tạm được dọn khi rời hàm nhận, kể cả đường đi thất bại.
+\item \textbf{Tạo và nhắn tin nhóm}: Người tạo chọn các peer đang online, gửi khung \code{GROUP\_SYNC}
+chứa mã nhóm, tên nhóm và danh sách thành viên. Các tin nhắn sau đó dùng khung \code{GROUP\_MSG} kèm
+\code{msg\_id} duy nhất để loại bỏ bản tin trùng lặp.
+\item \textbf{Rời nhóm dứt điểm (\code{GROUP\_LEAVE})}: Khi một người chọn rời nhóm, họ xóa nhóm khỏi
+danh sách của mình và gửi \code{GROUP\_LEAVE} cho các thành viên còn lại để loại tên ra khỏi
+\code{group.members}. Nếu một thành viên khác lỡ gửi nhầm \code{GROUP\_MSG} tới người đã rời,
+người đã rời sẽ bỏ qua tin đó và gửi phản hồi \code{GROUP\_LEAVE} để cập nhật lại danh sách.
+\item \textbf{Thêm lại người đã rời và xem tin nhắn cũ}: Bất kỳ thành viên nào đang ở trong nhóm
+đều có thể thêm người mới hoặc thêm lại người đã từng rời nhóm (\code{add\_group\_member()}).
+Hệ thống gửi \code{GROUP\_SYNC} cho thành viên vừa được thêm trước để tạo lại phòng nhóm,
+đồng thời báo cho các thành viên hiện tại biết có người mới vào, sau đó truyền toàn bộ lịch sử
+nhóm trước đó qua \code{HISTORY\_SYNC}. Dữ liệu hợp nhất được sắp xếp lại theo dấu thời gian
+\code{ts} để tin nhắn cũ, tin nhắn lúc vắng mặt và thông báo hệ thống hiển thị đúng thứ tự.
 \end{itemize}
 
-\subsection{Phạm vi}
-Ứng dụng hoạt động trên LAN IPv4 tin cậy. Dữ liệu truyền dạng rõ và UUID
-là định danh phiên chạy. Tin chưa đọc chỉ được giữ trong bộ nhớ. Truyền
-file bị gián đoạn có thể thử lại bằng một lượt gửi mới.
-\clearpage
+\section{Truyền file độc lập và lưu về máy}
+Việc gửi tệp (1-1 hoặc gửi vào nhóm cho các thành viên đang online) được tách sang một kết nối
+TCP riêng biệt trên cùng cổng nghe của máy đích:
+\begin{enumerate}
+\item Luồng gửi mở kết nối TCP mới, gửi frame \code{FILE} gồm tên tệp, kích thước \code{size} và \code{group\_id} (nếu là nhóm).
+\item Tiếp theo là đúng \code{size} byte dữ liệu nhị phân, đọc ghi từng khối tối đa 64 KiB (\code{CHUNK\_SIZE}).
+\item Bên nhận kiểm tra tên tệp qua \code{\_file\_name()} (loại bỏ ký tự cấm, đường dẫn cha \code{..} và tên thiết bị hệ thống như \code{CON}),
+ghi dữ liệu vào tệp tạm \code{.incoming-*.part} trong thư mục \code{downloads/} (hoặc thư mục chỉ định qua \code{--downloads}).
+\item Khi nhận đủ \code{size} byte, tệp tạm được đổi tên thành tệp chính thức; nếu đã tồn tại tệp cùng tên,
+hệ thống tự thêm hậu tố \code{(1)}, \code{(2)}, \dots{} để không ghi đè tệp cũ, rồi gửi khung \code{SAVED} xác nhận về bên gửi.
+\end{enumerate}
+Nhờ chạy trên socket riêng, người dùng vẫn nhắn tin và nhận tin bình thường trong khi đang truyền tệp
+dung lượng lớn. Với các lượt gửi tệp xảy ra trong quá khứ được gửi lại qua \code{HISTORY\_SYNC},
+khung chat chỉ hiển thị thẻ thông tin (tên tệp, kích thước, người gửi), còn tệp nhị phân thực tế đã
+được lưu trên máy của những người nhận ở thời điểm truyền.
 
-\section{Kiểm thử và demo}
-\begin{verbatim}
-python -m unittest -v
-\end{verbatim}
-Cả 5 bài kiểm thử đạt trên Windows với Python 3.14.
-Các ca tích hợp dùng UDP broadcast loopback \code{127.255.255.255}
-và nhiều TCP listener. Mỗi phiên có thư mục tạm riêng. Bộ kiểm thử so sánh
-nội dung file sau khi truyền, kể cả khi trùng tên. Một phiên console mô
-phỏng xác nhận thông báo đến trong lúc gõ và dòng nhập vẫn chỉnh sửa được.
-
-\begin{tabularx}{\linewidth}{@{}p{0.33\linewidth}Y@{}}
+\section{Đa luồng, đồng bộ và giới hạn của hệ thống}
+\begin{tabularx}{\linewidth}{@{}p{0.26\linewidth}YY@{}}
 \toprule
-\textbf{Kịch bản} & \textbf{Điều kiện xác nhận}\\
+\textbf{Luồng thực thi} & \textbf{Đang chờ} & \textbf{Công việc đảm nhiệm}\\
 \midrule
-UDP discovery & Ba peer tự tìm nhau, trạng thái \code{away} cập nhật, peer tắt bị loại sau 10 giây.\\
-Chat nhiều peer & Hai chiều, phân luồng tin chưa đọc, chọn lại peer và xử lý \code{BYE}.\\
-Truyền file & Byte nhận đúng, giữ file có sẵn, xử lý file rỗng và xác nhận lưu.\\
-Chat lúc tải dở & Chat hai chiều hoạt động khi một socket file chờ byte; file dở được dọn sau khi ngắt.\\
-Framing & Đọc frame khi chia nhiều lần ghi, nhận frame liên tiếp, phát hiện EOF giữa frame và prefix quá lớn.\\
-Đầu vào sai & Từ chối gói hiện diện sai, tên file dạng đường dẫn và lệnh gửi file không tồn tại.\\
+Luồng chính / HTTP & Bàn phím CLI hoặc HTTP/SSE & Xử lý lệnh người dùng, gửi tin và phục vụ giao diện web tại \code{127.0.0.1}.\\
+Phát UDP & Đồng hồ 3s hoặc sự kiện & Dò địa chỉ broadcast và gửi gói \code{HELLO}.\\
+Nhận UDP & Datagram hoặc timeout 0,5s & Cập nhật danh sách peer, ghép IP kết nối lại và loại peer quá hạn 10s.\\
+TCP acceptor & Kết nối TCP đến & Chấp nhận socket mới và giao cho luồng xử lý.\\
+Nhận TCP & Socket chat hoặc socket file & Đọc \code{MSG}, \code{GROUP\_*}, \code{HISTORY\_SYNC} hoặc ghi tệp vào \code{downloads/}.\\
+Gửi file / Đồng bộ & Đọc đĩa hoặc khóa gửi socket & Chia lô \code{HISTORY\_SYNC}, truyền byte tệp và đợi khung \code{SAVED}.\\
 \bottomrule
 \end{tabularx}
+
+Để tránh xung đột dữ liệu giữa các luồng: khóa \code{self.\_lock} bảo vệ toàn bộ trạng thái trên RAM
+(không bao giờ giữ khóa trong lúc chờ đọc/ghi mạng); mỗi socket TCP có một \code{self.\_send\_locks[sock]}
+riêng để hai luồng không ghi đan xen byte; và \code{self.\_output\_lock} tuần tự hóa thông báo ra màn hình CLI.
+
+\subsection{Giới hạn hiện tại}
+\begin{itemize}
+\item Dữ liệu truyền dưới dạng văn bản rõ (không mã hóa TLS), phù hợp phạm vi mạng nội bộ tin cậy.
+\item Vì không có cơ sở dữ liệu, nếu \textbf{tất cả} thành viên cùng thoát ứng dụng cùng lúc thì lịch sử chat trong RAM sẽ mất hết;
+chỉ các tệp đã tải về thư mục \code{downloads/} được giữ lại trên ổ đĩa.
+\item Thứ tự sắp xếp lịch sử khi ghép lại dựa vào dấu thời gian \code{ts} của các máy, nên có thể lệch nhẹ nếu đồng hồ hệ thống giữa hai máy khác nhau quá nhiều.
+\end{itemize}
+
+\section{Kiểm chứng, demo và minh chứng Wireshark}
+\subsection{Kết quả kiểm chứng}
+Trước khi bàn giao mã nguồn gọn sạch (loại bỏ tệp kiểm thử tự động khỏi thư mục nộp), hệ thống đã được
+kiểm tra qua hai lớp: (1) chạy bộ kiểm thử tự động 17 kịch bản qua loopback \code{127.255.255.255}
+(bao gồm đóng khung TCP, kiểm tra dữ liệu đầu vào, chat 1-1, truyền tệp trùng tên/ngắt giữa chừng,
+khớp IP khi khởi động lại đổi cổng và đổi tên, đồng bộ lịch sử nhóm vượt 64 KiB, rời nhóm và thêm lại)
+với kết quả đạt 17/17; và (2) kiểm thử trực tiếp trên trình duyệt với 3 phiên Web GUI song song
+(\code{127.0.0.1}) ở cả màn hình máy tính và màn hình hẹp 480 px với 0 lỗi console.
 
 \subsection{Kịch bản demo 10 phút}
 \begin{enumerate}
-\item Phút 0--2. Trình bày kiến trúc và mở ứng dụng trên hai máy cùng mạng.
-Chạy \code{/list}, đổi trạng thái và quan sát gói \code{HELLO}.
-\item Phút 2--5. Chat hai chiều. Một người gõ dở trong khi người còn lại
-gửi tin. Mở phiên thứ ba nếu cần minh họa tin chưa đọc.
-\item Phút 5--8. Gửi file đủ lớn, quan sát tiến độ, đồng thời nhắn tin.
-Đối chiếu SHA-256 của file gốc và file trong \code{downloads/}.
-\item Phút 8--10. Dùng \code{/leave} và tắt một phiên để minh họa timeout.
-Chỉ ra ba gói bắt tay trên Wireshark.
+\item \textbf{Phút 0--2}: Mở \code{gui.py} (hoặc \code{lanchat.py}) trên 2--3 máy cùng mạng với \code{--bcast auto}, quan sát danh sách peer tự xuất hiện và đổi trạng thái \code{online}/\code{away}.
+\item \textbf{Phút 2--4}: Chat 1-1 và gửi một tệp. Tắt hẳn một máy rồi mở lại (thử đổi tên hoặc đổi \code{--port}), xác nhận máy kia tự nhận lại IP và trả về đầy đủ lịch sử 1-1.
+\item \textbf{Phút 4--7}: Tạo nhóm, nhắn tin, cho một thành viên rời nhóm rồi gửi thêm tin lúc người đó vắng mặt; sau đó thêm lại người vừa rời cùng một thành viên mới và kiểm tra cả hai đều xem được đầy đủ tin cũ của nhóm.
+\item \textbf{Phút 7--10}: Gửi một tệp dung lượng lớn song song với việc nhắn tin, kiểm tra tệp lưu trong \code{downloads/} và quan sát gói tin thực tế trên Wireshark.
 \end{enumerate}
 
-\subsection{Tái tạo phép thử}
-Trên hai máy thật, mở \code{lanchat.py} với tên khác nhau, cùng cổng UDP
-và cùng mạng. Nếu dùng nhiều terminal trên một máy, chỉ định các cổng TCP
-khác nhau, ví dụ \code{5001}, \code{5002}, rồi đặt
-\code{--bcast 127.255.255.255} cho từng phiên. Cách cài và lệnh đầy đủ có
-trong README. Kiểm thử loopback và demo trên hai máy là hai mốc riêng.
-\clearpage
-
-\section{Minh chứng Wireshark}
-Bắt gói trên giao diện Wi-Fi/Ethernet đang dùng cho buổi thử hai máy.
-Khởi động bắt gói trước khi chạy chương trình hoặc trước khi mở cuộc chat.
-Hai vị trí dưới đây dành cho ảnh chụp thật từ buổi thử.
-
-\subsection{UDP broadcast}
-Dùng bộ lọc hiển thị \code{udp.dstport == 9999}. Chọn gói \code{HELLO},
-mở phần IPv4, UDP và payload. Đánh dấu IP nguồn, IP broadcast đích, cổng
-UDP và cổng TCP nằm trong JSON. So sánh thời điểm các gói liên tiếp của
-cùng peer để quan sát chu kỳ xấp xỉ 3 giây.
-
-\imageorfield{wireshark-udp.png}{Vị trí chèn ảnh bắt gói UDP broadcast}
-
-\subsection{TCP three-way handshake}
-Gõ \code{/chat} tới peer có cổng \code{5002} khi chưa có kết nối chat.
-Dùng \code{tcp.port == 5002} và chọn luồng tương ứng. Xác định
-\code{SYN} từ máy mở kết nối, \code{SYN, ACK} từ máy nghe và \code{ACK}
-quay lại từ máy mở. Frame \code{CHAT} thuộc giao thức ứng dụng và xuất
-hiện sau khi thiết lập TCP.
-
-\imageorfield{wireshark-tcp.png}{Vị trí chèn ảnh bắt tay TCP}
-
-\subsection{Tài liệu}
+\subsection{Minh chứng Wireshark}
+Chọn đúng card Wi-Fi hoặc Ethernet đang kết nối trước khi chạy ứng dụng:
 \begin{itemize}
-\item Đề bài môn Mạng máy tính, \emph{LAN Chat \& File Sharing}, mục 3--9.
-\item Mã nguồn và kiểm thử trong thư mục \code{lan\_chat}.
+\item \textbf{UDP broadcast}: Lọc \code{udp.dstport == 9999}, mở gói \code{HELLO} để kiểm tra IP nguồn, địa chỉ broadcast của subnet và cổng TCP trong payload JSON.
+\item \textbf{TCP three-way handshake}: Lọc \code{tcp.port == 5000} (hoặc cổng TCP của máy nhận) để chỉ ra 3 gói \code{SYN}, \code{SYN, ACK}, \code{ACK} trước khi frame \code{CHAT}, \code{MSG} hoặc \code{HISTORY\_SYNC} được truyền.
+\end{itemize}
+
+\imageorfield{wireshark-udp.png}{Vị trí chèn ảnh bắt gói UDP broadcast (\code{udp.dstport == 9999})}
+
+\vspace{4mm}
+\imageorfield{wireshark-tcp.png}{Vị trí chèn ảnh bắt tay TCP (\code{SYN}, \code{SYN-ACK}, \code{ACK})}
+
+\subsection{Tài liệu dự án}
+\begin{itemize}
+\item Đề bài môn Mạng máy tính: \code{LAN\_Chat\_Socket\_Project.docx.pdf}.
+\item Hướng dẫn sử dụng và giải thích kiến trúc trong kho mã nguồn: \code{README.md} và \code{giai\_thich\_he\_thong.md}.
 \end{itemize}
 \end{document}
