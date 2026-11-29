@@ -215,39 +215,4 @@ riêng để hai luồng không ghi đan xen byte; và \code{self.\_output\_lock
 chỉ các tệp đã tải về thư mục \code{downloads/} được giữ lại trên ổ đĩa.
 \item Thứ tự sắp xếp lịch sử khi ghép lại dựa vào dấu thời gian \code{ts} của các máy, nên có thể lệch nhẹ nếu đồng hồ hệ thống giữa hai máy khác nhau quá nhiều.
 \end{itemize}
-
-\section{Kiểm chứng, demo và minh chứng Wireshark}
-\subsection{Kết quả kiểm chứng}
-Trước khi bàn giao mã nguồn gọn sạch (loại bỏ tệp kiểm thử tự động khỏi thư mục nộp), hệ thống đã được
-kiểm tra qua hai lớp: (1) chạy bộ kiểm thử tự động 17 kịch bản qua loopback \code{127.255.255.255}
-(bao gồm đóng khung TCP, kiểm tra dữ liệu đầu vào, chat 1-1, truyền tệp trùng tên/ngắt giữa chừng,
-khớp IP khi khởi động lại đổi cổng và đổi tên, đồng bộ lịch sử nhóm vượt 64 KiB, rời nhóm và thêm lại)
-với kết quả đạt 17/17; và (2) kiểm thử trực tiếp trên trình duyệt với 3 phiên Web GUI song song
-(\code{127.0.0.1}) ở cả màn hình máy tính và màn hình hẹp 480 px với 0 lỗi console.
-
-\subsection{Kịch bản demo 10 phút}
-\begin{enumerate}
-\item \textbf{Phút 0--2}: Mở \code{gui.py} (hoặc \code{lanchat.py}) trên 2--3 máy cùng mạng với \code{--bcast auto}, quan sát danh sách peer tự xuất hiện và đổi trạng thái \code{online}/\code{away}.
-\item \textbf{Phút 2--4}: Chat 1-1 và gửi một tệp. Tắt hẳn một máy rồi mở lại (thử đổi tên hoặc đổi \code{--port}), xác nhận máy kia tự nhận lại IP và trả về đầy đủ lịch sử 1-1.
-\item \textbf{Phút 4--7}: Tạo nhóm, nhắn tin, cho một thành viên rời nhóm rồi gửi thêm tin lúc người đó vắng mặt; sau đó thêm lại người vừa rời cùng một thành viên mới và kiểm tra cả hai đều xem được đầy đủ tin cũ của nhóm.
-\item \textbf{Phút 7--10}: Gửi một tệp dung lượng lớn song song với việc nhắn tin, kiểm tra tệp lưu trong \code{downloads/} và quan sát gói tin thực tế trên Wireshark.
-\end{enumerate}
-
-\subsection{Minh chứng Wireshark}
-Chọn đúng card Wi-Fi hoặc Ethernet đang kết nối trước khi chạy ứng dụng:
-\begin{itemize}
-\item \textbf{UDP broadcast}: Lọc \code{udp.dstport == 9999}, mở gói \code{HELLO} để kiểm tra IP nguồn, địa chỉ broadcast của subnet và cổng TCP trong payload JSON.
-\item \textbf{TCP three-way handshake}: Lọc \code{tcp.port == 5000} (hoặc cổng TCP của máy nhận) để chỉ ra 3 gói \code{SYN}, \code{SYN, ACK}, \code{ACK} trước khi frame \code{CHAT}, \code{MSG} hoặc \code{HISTORY\_SYNC} được truyền.
-\end{itemize}
-
-\imageorfield{wireshark-udp.png}{Vị trí chèn ảnh bắt gói UDP broadcast (\code{udp.dstport == 9999})}
-
-\vspace{4mm}
-\imageorfield{wireshark-tcp.png}{Vị trí chèn ảnh bắt tay TCP (\code{SYN}, \code{SYN-ACK}, \code{ACK})}
-
-\subsection{Tài liệu dự án}
-\begin{itemize}
-\item Đề bài môn Mạng máy tính: \code{LAN\_Chat\_Socket\_Project.docx.pdf}.
-\item Hướng dẫn sử dụng và giải thích kiến trúc trong kho mã nguồn: \code{README.md} và \code{giai\_thich\_he\_thong.md}.
-\end{itemize}
 \end{document}
